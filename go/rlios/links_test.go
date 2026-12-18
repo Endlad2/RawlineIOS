@@ -1,0 +1,197 @@
+package rlios
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func mustParse(t *testing.T, link string) Profile {
+	t.Helper()
+	p, err := ParseLink(link)
+	if err != nil {
+		t.Fatalf("%s: %v", link, err)
+	}
+	return p
+}
+
+func get(m map[string]any, path ...string) any {
+	var cur any = m
+	for _, k := range path {
+		obj, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = obj[k]
+	}
+	return cur
+}
+
+func TestVLESSReality(t *testing.T) {
+	p := mustParse(t, "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=PUBKEY&sid=abcd&flow=xtls-rprx-vision#My%20Server")
+	if p.Name != "My Server" || p.Type != "vless" || !p.Supported {
+		t.Fatalf("bad profile %+v", p)
+	}
+	o := p.Outbound
+	if o["server"] != "example.com" || o["server_port"] != 443 || o["flow"] != "xtls-rprx-vision" {
+		t.Fatalf("bad outbound %v", o)
+	}
+	if get(o, "tls", "server_name") != "www.microsoft.com" || get(o, "tls", "reality", "public_key") != "PUBKEY" ||
+		get(o, "tls", "reality", "short_id") != "abcd" || get(o, "tls", "utls", "fingerprint") != "chrome" {
+		t.Fatalf("bad tls %v", o["tls"])
+	}
+	if _, ok := o["transport"]; ok {
+		t.Fatal("tcp must have no transport")
+	}
+}
+
+func TestVLESSWebSocketEarlyData(t *testing.T) {
+	p := mustParse(t, "vless://uuid@1.2.3.4:8443?type=ws&security=tls&host=cdn.example.com&path=%2Fws%3Fed%3D2048")
+	tr := p.Outbound["transport"].(map[string]any)
+	if tr["type"] != "ws" || tr["path"] != "/ws" || tr["max_early_data"] != 2048 || get(tr, "headers", "Host") != "cdn.example.com" {
+		t.Fatalf("bad ws %v", tr)
+	}
+	if get(p.Outbound, "tls", "server_name") != nil {
+		t.Fatal("an IP server without sni must not get a server_name")
+	}
+}
+
+func TestVLESSXHTTPNeedsXray(t *testing.T) {
+	if _, err := ParseLink("vless://uuid@h.example:443?type=xhttp&security=tls"); err == nil {
+		t.Fatal("xhttp must be refused until the Xray stage")
+	}
+}
+
+func TestVMessBase64(t *testing.T) {
+	raw := `{"v":"2","ps":"vm","add":"vm.example.com","port":"443","id":"uuid","aid":"0","scy":"auto","net":"grpc","path":"svc","tls":"tls","sni":"sni.example.com"}`
+	p := mustParse(t, "vmess://"+base64.StdEncoding.EncodeToString([]byte(raw)))
+	if p.Name != "vm" || p.Outbound["server_port"] != 443 || get(p.Outbound, "transport", "service_name") != "svc" ||
+		get(p.Outbound, "tls", "server_name") != "sni.example.com" {
+		t.Fatalf("bad vmess %v", p.Outbound)
+	}
+}
+
+func TestTrojanDefaultsToTLS(t *testing.T) {
+	p := mustParse(t, "trojan://pass%2Fword@t.example.com:443#t")
+	if p.Outbound["password"] != "pass/word" || get(p.Outbound, "tls", "enabled") != true || get(p.Outbound, "tls", "server_name") != "t.example.com" {
+		t.Fatalf("bad trojan %v", p.Outbound)
+	}
+}
+
+func TestShadowsocksForms(t *testing.T) {
+	sip002 := "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-256-gcm:secret")) + "@ss.example.com:8388#ss1"
+	p := mustParse(t, sip002)
+	if p.Outbound["method"] != "aes-256-gcm" || p.Outbound["password"] != "secret" || p.Outbound["server_port"] != 8388 {
+		t.Fatalf("bad sip002 %v", p.Outbound)
+	}
+	legacy := "ss://" + base64.StdEncoding.EncodeToString([]byte("chacha20-ietf-poly1305:p@ss:word@1.1.1.1:443")) + "#legacy"
+	p = mustParse(t, legacy)
+	if p.Outbound["password"] != "p@ss:word" || p.Outbound["server"] != "1.1.1.1" {
+		t.Fatalf("bad legacy %v", p.Outbound)
+	}
+	// 2022 keys are base64 and may contain '/'.
+	p = mustParse(t, "ss://2022-blake3-aes-128-gcm:abc/def+g==@h.example:443")
+	if p.Outbound["password"] != "abc/def+g==" {
+		t.Fatalf("bad 2022 %v", p.Outbound)
+	}
+	p = mustParse(t, "ss://"+base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:x"))+"@h.example:80?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dbing.com")
+	if p.Outbound["plugin"] != "obfs-local" || p.Outbound["plugin_opts"] != "obfs=http;obfs-host=bing.com" {
+		t.Fatalf("bad plugin %v", p.Outbound)
+	}
+}
+
+func TestHysteria2PortHopping(t *testing.T) {
+	p := mustParse(t, "hysteria2://secret@hy.example.com:20000-30000/?sni=real.example.com&obfs=salamander&obfs-password=xyz&insecure=1#hy")
+	o := p.Outbound
+	if o["server_port"] != 20000 || o["password"] != "secret" {
+		t.Fatalf("bad hy2 %v", o)
+	}
+	if ports, _ := o["server_ports"].([]string); len(ports) != 1 || ports[0] != "20000:30000" {
+		t.Fatalf("bad hop %v", o["server_ports"])
+	}
+	if get(o, "obfs", "password") != "xyz" || get(o, "tls", "insecure") != true || get(o, "tls", "server_name") != "real.example.com" {
+		t.Fatalf("bad hy2 opts %v", o)
+	}
+}
+
+func TestTUIC(t *testing.T) {
+	p := mustParse(t, "tuic://uuid:pw@tu.example.com:443?congestion_control=bbr&alpn=h3&udp_relay_mode=quic#tu")
+	if p.Outbound["password"] != "pw" || p.Outbound["congestion_control"] != "bbr" || p.Outbound["udp_relay_mode"] != "quic" {
+		t.Fatalf("bad tuic %v", p.Outbound)
+	}
+}
+
+func TestWireGuardAndAmnezia(t *testing.T) {
+	p := mustParse(t, "wireguard://cHJpdmF0ZS9rZXk=@wg.example.com:51820?publickey=PUB&address=10.0.0.2,fd00::2&reserved=1,2,3&mtu=1280#wg")
+	if !p.Endpoint || p.Type != "wireguard" || p.Outbound["private_key"] != "cHJpdmF0ZS9rZXk=" {
+		t.Fatalf("bad wg %+v", p)
+	}
+	addr := p.Outbound["address"].([]string)
+	if addr[0] != "10.0.0.2/32" || addr[1] != "fd00::2/128" {
+		t.Fatalf("bad address %v", addr)
+	}
+	peer := p.Outbound["peers"].([]any)[0].(map[string]any)
+	if peer["public_key"] != "PUB" || len(peer["reserved"].([]int)) != 3 {
+		t.Fatalf("bad peer %v", peer)
+	}
+	p = mustParse(t, "awg://KEY@1.2.3.4:443?publickey=PUB&address=10.8.0.2/32&jc=4&jmin=40&jmax=70&h1=1234")
+	if p.Type != "amneziawg" || get(p.Outbound, "amnezia_wg", "jc") != 4 || get(p.Outbound, "amnezia_wg", "h1") != "1234" {
+		t.Fatalf("bad awg %v", p.Outbound)
+	}
+}
+
+func TestNativeSchemesKeptForLaterStages(t *testing.T) {
+	for _, link := range []string{"mrtt://abc#m", "freeturn://x", "qwdtt://y", "csqtt://z", "olcrtc://o", "openflux://f", "slipnet://s", "cottendns://c", "soar://s"} {
+		p := mustParse(t, link)
+		if !p.Native || p.Supported {
+			t.Fatalf("%s: %+v", link, p)
+		}
+	}
+}
+
+func TestHTTPSubscriptionURLIsNotAProxy(t *testing.T) {
+	if _, err := ParseLink("https://sub.example.com/api/v1/client/subscribe?token=x"); !errors.Is(err, ErrSubscriptionURL) {
+		t.Fatalf("got %v", err)
+	}
+	p := mustParse(t, "http://user:pw@proxy.example.com:3128")
+	if p.Outbound["username"] != "user" {
+		t.Fatalf("bad http %v", p.Outbound)
+	}
+}
+
+func TestBase64Subscription(t *testing.T) {
+	body := strings.Join([]string{
+		"trojan://a@h1.example:443#one",
+		"ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:x")) + "@h2.example:8388#two",
+		"garbage line",
+	}, "\n")
+	profiles, err := ParseText(base64.StdEncoding.EncodeToString([]byte(body)))
+	if err != nil || len(profiles) != 2 {
+		t.Fatalf("got %d profiles, %v", len(profiles), err)
+	}
+}
+
+func TestSingBoxJSONImport(t *testing.T) {
+	config := `{"outbounds":[{"type":"direct","tag":"direct"},{"type":"vless","tag":"vl","server":"x","server_port":1,"uuid":"u"}],
+	"endpoints":[{"type":"wireguard","tag":"wg","address":["10.0.0.2/32"],"private_key":"k","peers":[]}]}`
+	profiles, err := ParseText(config)
+	if err != nil || len(profiles) != 2 || profiles[0].Name != "vl" || !profiles[1].Endpoint {
+		t.Fatalf("got %+v, %v", profiles, err)
+	}
+	if _, ok := profiles[0].Outbound["tag"]; ok {
+		t.Fatal("tag must be dropped")
+	}
+}
+
+func TestParseLinksJSON(t *testing.T) {
+	out, err := ParseLinks("trojan://a@h.example:443#x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profiles []Profile
+	if err := json.Unmarshal([]byte(out), &profiles); err != nil || len(profiles) != 1 || profiles[0].Name != "x" {
+		t.Fatalf("%s %v", out, err)
+	}
+}

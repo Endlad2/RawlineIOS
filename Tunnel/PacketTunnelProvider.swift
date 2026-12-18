@@ -1,0 +1,236 @@
+import Foundation
+import Network
+import NetworkExtension
+import Rawline
+
+/// Runs RawlineCore (sing-box + Xray, and stage by stage the Rawline native transports, all linked
+/// in-process: an extension cannot start child processes) for the config the app wrote.
+final class PacketTunnelProvider: NEPacketTunnelProvider {
+    private var tunnel: RliosTunnel?
+    private var pathMonitor: NWPathMonitor?
+    private let log = TunnelLog()
+
+    override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try self.start()
+                completionHandler(nil)
+            } catch {
+                self.log.write("start failed: \(error.localizedDescription)")
+                completionHandler(error)
+            }
+        }
+    }
+
+    private func start() throws {
+        log.reset()
+        let config = try String(contentsOf: AppGroup.activeConfigFile, encoding: .utf8)
+        var error: NSError?
+        guard let tunnel = RliosNewTunnel(TunnelHost(provider: self, log: log),
+                                          AppGroup.basePath.path, AppGroup.workingPath.path, AppGroup.tempPath.path,
+                                          false, &error) else {
+            throw error ?? TunnelError("core setup failed")
+        }
+        self.tunnel = tunnel
+        startPathMonitor()
+        log.write("starting \(RliosCoreVersion())")
+        try tunnel.start(config)
+        log.write("started")
+    }
+
+    override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        try? tunnel?.stop()
+        tunnel = nil
+        log.write("stopped (\(reason.rawValue))")
+        completionHandler()
+    }
+
+    override func sleep(completionHandler: @escaping () -> Void) {
+        tunnel?.sleep()
+        completionHandler()
+    }
+
+    override func wake() {
+        tunnel?.wake()
+    }
+
+    override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        // Stage 2: status, traffic counters and URL tests over this channel.
+        completionHandler?(nil)
+    }
+
+    private func startPathMonitor() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self, let tunnel = self.tunnel else { return }
+            guard path.status == .satisfied,
+                  let iface = path.availableInterfaces.first(where: { $0.type != .other && $0.type != .loopback }) else { return }
+            tunnel.updateDefaultInterface(iface.name, index: Int32(iface.index),
+                                          expensive: path.isExpensive, constrained: path.isConstrained)
+        }
+        monitor.start(queue: DispatchQueue(label: "app.rawline.ios.path"))
+        pathMonitor = monitor
+    }
+
+    /// Called from Go (OpenTun) with rlios.NetworkSettings; blocks until NetworkExtension applied them.
+    fileprivate func apply(_ settings: TunnelNetworkSettings) throws {
+        let network = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+        network.mtu = NSNumber(value: settings.mtu)
+        if !settings.ipv4.isEmpty {
+            let v4 = NEIPv4Settings(addresses: settings.ipv4.map(\.address),
+                                    subnetMasks: settings.ipv4.map { ipv4Mask($0.prefix) })
+            v4.includedRoutes = settings.ipv4Included.map { route4($0) }
+            v4.excludedRoutes = settings.ipv4Excluded.map { route4($0) }
+            network.ipv4Settings = v4
+        }
+        if !settings.ipv6.isEmpty {
+            let v6 = NEIPv6Settings(addresses: settings.ipv6.map(\.address),
+                                    networkPrefixLengths: settings.ipv6.map { NSNumber(value: $0.prefix) })
+            v6.includedRoutes = settings.ipv6Included.map { route6($0) }
+            v6.excludedRoutes = settings.ipv6Excluded.map { route6($0) }
+            network.ipv6Settings = v6
+        }
+        if !settings.dnsServers.isEmpty {
+            let dns = NEDNSSettings(servers: settings.dnsServers)
+            dns.matchDomains = [""]
+            network.dnsSettings = dns
+        }
+        if let proxy = settings.httpProxy {
+            let p = NEProxySettings()
+            p.httpEnabled = true
+            p.httpsEnabled = true
+            p.httpServer = NEProxyServer(address: proxy.server, port: Int(proxy.port))
+            p.httpsServer = NEProxyServer(address: proxy.server, port: Int(proxy.port))
+            p.exceptionList = proxy.bypass
+            if let match = proxy.match, !match.isEmpty { p.matchDomains = match }
+            network.proxySettings = p
+        }
+        let done = DispatchSemaphore(value: 0)
+        var failure: Error?
+        setTunnelNetworkSettings(network) { error in
+            failure = error
+            done.signal()
+        }
+        done.wait()
+        if let failure { throw failure }
+    }
+
+    private func route4(_ p: TunnelNetworkSettings.Prefix) -> NEIPv4Route {
+        p.prefix == 0 ? NEIPv4Route.default() : NEIPv4Route(destinationAddress: p.address, subnetMask: ipv4Mask(p.prefix))
+    }
+
+    private func route6(_ p: TunnelNetworkSettings.Prefix) -> NEIPv6Route {
+        p.prefix == 0 ? NEIPv6Route.default() : NEIPv6Route(destinationAddress: p.address, networkPrefixLength: NSNumber(value: p.prefix))
+    }
+
+    private func ipv4Mask(_ prefix: Int32) -> String {
+        let bits: UInt32 = prefix <= 0 ? 0 : (prefix >= 32 ? UInt32.max : ~(UInt32.max >> UInt32(prefix)))
+        return [24, 16, 8, 0].map { String((bits >> UInt32($0)) & 0xff) }.joined(separator: ".")
+    }
+}
+
+/// rlios.TunnelHost for gomobile. A separate object keeps the provider out of a Go-held reference cycle.
+private final class TunnelHost: NSObject, RliosTunnelHostProtocol {
+    private weak var provider: PacketTunnelProvider?
+    private let log: TunnelLog
+
+    init(provider: PacketTunnelProvider, log: TunnelLog) {
+        self.provider = provider
+        self.log = log
+    }
+
+    func applyNetworkSettings(_ settingsJSON: String?) throws {
+        guard let provider else { throw TunnelError("provider gone") }
+        let data = Data((settingsJSON ?? "{}").utf8)
+        try provider.apply(JSONDecoder().decode(TunnelNetworkSettings.self, from: data))
+    }
+
+    func writeLog(_ level: Int32, message: String?) {
+        log.write(message ?? "")
+    }
+}
+
+/// rlios.NetworkSettings (go/rlios/tunnel_core.go).
+struct TunnelNetworkSettings: Decodable {
+    struct Prefix: Decodable {
+        var address: String
+        var prefix: Int32
+    }
+
+    struct HTTPProxy: Decodable {
+        var server: String
+        var port: Int32
+        var bypass: [String]?
+        var match: [String]?
+    }
+
+    var mtu: Int32
+    var ipv4: [Prefix]
+    var ipv6: [Prefix]
+    var ipv4Included: [Prefix]
+    var ipv4Excluded: [Prefix]
+    var ipv6Included: [Prefix]
+    var ipv6Excluded: [Prefix]
+    var dnsServers: [String]
+    var httpProxy: HTTPProxy?
+
+    enum CodingKeys: String, CodingKey {
+        case mtu, ipv4, ipv6
+        case ipv4Included = "ipv4_included", ipv4Excluded = "ipv4_excluded"
+        case ipv6Included = "ipv6_included", ipv6Excluded = "ipv6_excluded"
+        case dnsServers = "dns_servers", httpProxy = "http_proxy"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mtu = try c.decodeIfPresent(Int32.self, forKey: .mtu) ?? 9000
+        ipv4 = try c.decodeIfPresent([Prefix].self, forKey: .ipv4) ?? []
+        ipv6 = try c.decodeIfPresent([Prefix].self, forKey: .ipv6) ?? []
+        ipv4Included = try c.decodeIfPresent([Prefix].self, forKey: .ipv4Included) ?? []
+        ipv4Excluded = try c.decodeIfPresent([Prefix].self, forKey: .ipv4Excluded) ?? []
+        ipv6Included = try c.decodeIfPresent([Prefix].self, forKey: .ipv6Included) ?? []
+        ipv6Excluded = try c.decodeIfPresent([Prefix].self, forKey: .ipv6Excluded) ?? []
+        dnsServers = try c.decodeIfPresent([String].self, forKey: .dnsServers) ?? []
+        httpProxy = try c.decodeIfPresent(HTTPProxy.self, forKey: .httpProxy)
+    }
+}
+
+struct TunnelError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// Plain-text log in the app group, capped so it cannot grow the extension's footprint.
+final class TunnelLog {
+    private let queue = DispatchQueue(label: "app.rawline.ios.log")
+    private let limit = 512 * 1024
+    private let formatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withTime, .withColonSeparatorInTime]
+        return f
+    }()
+
+    func reset() {
+        queue.sync { try? Data().write(to: AppGroup.tunnelLogFile) }
+    }
+
+    func write(_ line: String) {
+        let text = "\(formatter.string(from: Date())) \(line)\n"
+        queue.async {
+            let url = AppGroup.tunnelLogFile
+            guard let handle = try? FileHandle(forWritingTo: url) else {
+                try? Data(text.utf8).write(to: url)
+                return
+            }
+            defer { try? handle.close() }
+            let size = (try? handle.seekToEnd()) ?? 0
+            if size > UInt64(self.limit) {
+                try? handle.truncate(atOffset: 0)
+            }
+            try? handle.write(contentsOf: Data(text.utf8))
+        }
+    }
+}

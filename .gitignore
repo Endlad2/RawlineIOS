@@ -1,0 +1,8 @@
+Rawline.xcodeproj/
+Frameworks/
+build/
+DerivedData/
+*.ipa
+*.xcuserstate
+xcuserdata/
+.DS_Store

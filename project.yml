@@ -1,0 +1,87 @@
+# XcodeGen spec: `xcodegen generate` writes Rawline.xcodeproj (not committed).
+# Frameworks/Rawline.xcframework comes from scripts/build_core_ios.sh (CI artifact).
+name: Rawline
+options:
+  bundleIdPrefix: app.rawline
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    DEAD_CODE_STRIPPING: YES
+    # Set your team to sign locally; CI builds unsigned.
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Rawline:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+    dependencies:
+      - target: RawlineTunnel
+      - framework: Frameworks/Rawline.xcframework
+        embed: false
+      - sdk: NetworkExtension.framework
+      - sdk: libresolv.tbd
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Rawline
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: app.rawline.ios.import
+            CFBundleURLSchemes: [rawline]
+    entitlements:
+      path: App/Rawline.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        com.apple.security.application-groups: [group.app.rawline.ios]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.rawline.ios
+        PRODUCT_NAME: Rawline
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme: {}
+  RawlineTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Tunnel
+      - Shared
+    dependencies:
+      - framework: Frameworks/Rawline.xcframework
+        embed: false
+      - sdk: NetworkExtension.framework
+      - sdk: libresolv.tbd
+    info:
+      path: Tunnel/Info.plist
+      properties:
+        CFBundleDisplayName: Rawline Tunnel
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    entitlements:
+      path: Tunnel/RawlineTunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        com.apple.security.application-groups: [group.app.rawline.ios]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.rawline.ios.tunnel
+        PRODUCT_NAME: RawlineTunnel
+        APPLICATION_EXTENSION_API_ONLY: YES
