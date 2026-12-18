@@ -139,7 +139,20 @@
 | Диагностика | `bg/CoreDiagnostics.kt`, `core/mobile/diagnostics.go` | экспорт через Share Sheet | ⏳ этап 5 |
 | Локализация | `res/values*` | String Catalog (ru — основной, en) | 🟡 ru в коде |
 
-## 4. Этапы
+## 4. Замеры (CI, этап 1)
+
+| Что | Размер |
+|---|---|
+| `RawlineCore.xcframework`, срез ios-arm64 (статическая библиотека) | 93 МБ |
+| `RawlineTunnel.appex` после линковки (Release, `-s -w`) | 75 МБ на диске |
+| `Rawline-unsigned.ipa` (приложение + расширение) | 50 МБ |
+
+Размер на диске не равен потреблению памяти: код — чистые страницы файла и в лимит ~50 МБ (physical footprint)
+не входит, считаются кучи Go и Swift, стеки горутин и буферы. Первый замер footprint на устройстве — этап 2.
+Ядро линкуется и в приложение (разбор ссылок, проверка конфига, позже тесты пинга и деплой); если размер IPA
+станет проблемой — вынести общий код во встроенный динамический фреймворк (один экземпляр на диске).
+
+## 5. Этапы
 
 1. **Каркас (этот коммит).** Репозиторий, XcodeGen-проект, приложение + Network Extension, gomobile
    `RawlineCore.xcframework` из `core/mobile` + `go/rlios`, CI на macOS (unsigned IPA), разбор основных ссылок,
@@ -155,7 +168,7 @@
 5. **Остальное.** Деплой по SSH, Account Lab, бэкап/WebDAV, виджеты/Shortcuts, AIVPN, S3 Bypass, SQLite,
    локализация, TestFlight.
 
-## 5. Как добавить нативный транспорт
+## 6. Как добавить нативный транспорт
 
 1. Закрепить исходник (коммит + sha256 бандла) как в RawlineMobile `transport-sources.lock.json`.
 2. В `scripts/prepare_core_ios.sh` положить пакет в `RawlineCore/rlios/<name>` (или `go get` по коммиту) и
