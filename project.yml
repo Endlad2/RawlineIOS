@@ -1,5 +1,5 @@
 # XcodeGen spec: `xcodegen generate` writes Rawline.xcodeproj (not committed).
-# Frameworks/Rawline.xcframework comes from scripts/build_core_ios.sh (CI artifact).
+# Frameworks/RawlineCore.xcframework comes from scripts/build_core_ios.sh (CI artifact).
 name: Rawline
 options:
   bundleIdPrefix: app.rawline
@@ -26,10 +26,12 @@ targets:
       - Shared
     dependencies:
       - target: RawlineTunnel
-      - framework: Frameworks/Rawline.xcframework
+      - framework: Frameworks/RawlineCore.xcframework
         embed: false
       - sdk: NetworkExtension.framework
       - sdk: libresolv.tbd
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
     info:
       path: App/Info.plist
       properties:
@@ -64,10 +66,12 @@ targets:
       - Tunnel
       - Shared
     dependencies:
-      - framework: Frameworks/Rawline.xcframework
+      - framework: Frameworks/RawlineCore.xcframework
         embed: false
       - sdk: NetworkExtension.framework
       - sdk: libresolv.tbd
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
     info:
       path: Tunnel/Info.plist
       properties:

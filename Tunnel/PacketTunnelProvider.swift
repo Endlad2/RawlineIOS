@@ -1,7 +1,7 @@
 import Foundation
 import Network
 import NetworkExtension
-import Rawline
+import RawlineCore
 
 /// Runs RawlineCore (sing-box + Xray, and stage by stage the Rawline native transports, all linked
 /// in-process: an extension cannot start child processes) for the config the app wrote.

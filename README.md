@@ -2,7 +2,7 @@
 
 iOS-порт [RawlineMobile](https://github.com/ttrroyy/RawlineMobile): SwiftUI-приложение и Network Extension
 (`NEPacketTunnelProvider`) на ядре [Rawline](https://github.com/ttrroyy/Rawline) (sing-box + Xray), собранном
-через gomobile в `Rawline.xcframework`.
+через gomobile в `RawlineCore.xcframework`.
 
 Статус переноса, ограничения iOS и план по этапам — в [PORTING.md](PORTING.md).
 
@@ -11,7 +11,7 @@ iOS-порт [RawlineMobile](https://github.com/ttrroyy/RawlineMobile): SwiftUI-
 Всё собирает CI на macOS ([`.github/workflows/ios.yml`](.github/workflows/ios.yml)):
 
 1. `core` — `scripts/build_core_ios.sh` берёт `core/` из Rawline на коммите из `core.properties`, добавляет
-   darwin-хелперы (`go/patches`) и пакет `go/rlios`, собирает `Rawline.xcframework` (ios-arm64 + симулятор).
+   darwin-хелперы (`go/patches`) и пакет `go/rlios`, собирает `RawlineCore.xcframework` (ios-arm64 + симулятор).
 2. `app` — `xcodegen generate` по `project.yml`, `xcodebuild` без подписи, артефакт `Rawline-unsigned.ipa`.
 
 Локально на Mac: `brew install xcodegen`, Go и gomobile (`github.com/sagernet/gomobile` той же версии),

@@ -1,6 +1,6 @@
 import Foundation
 import NetworkExtension
-import Rawline
+import RawlineCore
 
 /// Owns the NETunnelProviderManager of the packet tunnel extension.
 @MainActor

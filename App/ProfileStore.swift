@@ -1,5 +1,5 @@
 import Foundation
-import Rawline
+import RawlineCore
 
 @MainActor
 final class ProfileStore: ObservableObject {

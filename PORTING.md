@@ -1,0 +1,167 @@
+# Перенос RawlineMobile на iOS
+
+Источник: [RawlineMobile](https://github.com/ttrroyy/RawlineMobile) `dev` (1.2.6, e82ba94), ядро
+[Rawline](https://github.com/ttrroyy/Rawline) `core/` на `b3c41af` (= `THRONE_AAR_REF` мобильной версии).
+Пути Android ниже — от `app/src/main/java/io/nekohasekai/sagernet/`.
+
+Статусы: ✅ работает на iOS · 🟡 частично / собирается, не проверено на устройстве · ⏳ запланировано ·
+⛔ невозможно на iOS в текущем виде.
+
+## 1. Архитектура
+
+| | Android | iOS |
+|---|---|---|
+| UI | Kotlin, Activities/Fragments | SwiftUI (`App/`) |
+| VPN | `VpnService` (`bg/VpnService.kt`), отдельный процесс `:bg` | `NEPacketTunnelProvider` (`Tunnel/`), отдельный процесс расширения |
+| Ядро | `RawlineCore.aar` (gomobile, `core/mobile`) | `RawlineCore.xcframework` (gomobile, `core/mobile` + `go/rlios`) |
+| Нативные транспорты | отдельные бинарники `lib*.so`, запуск как процессов (`bg/carrier/CarrierProcess.kt`), локальный SOCKS | **те же исходники, но как Go/Rust-библиотеки внутри расширения**, локальный SOCKS на loopback, реестр `go/rlios/carrier.go` |
+| Конфиг sing-box | Kotlin (`outbound/config/ConfigGenerator.kt`) | Go (`go/rlios/config.go`), общий для приложения и расширения |
+| Разбор ссылок | Kotlin (`outbound/types/*`, `outbound/link`) | Go (`go/rlios/links.go`) |
+| Хранилище | Room/SQLite | JSON в App Group (`Shared/Models.swift`); перенос на SQLite — этап 5 |
+| IPC приложение ↔ VPN | AIDL (`aidl/`, `bg/SagerConnection.kt`) | файлы App Group + `NETunnelProviderSession.sendProviderMessage` (этап 2) |
+
+## 2. Ограничения iOS
+
+1. **Нельзя запускать процессы.** В Network Extension нет `fork/exec/posix_spawn`. Всё, что Android запускает
+   как `lib*.so`-бинарник, должно стать библиотекой с API «старт/стоп» и слушать SOCKS на `127.0.0.1` внутри
+   процесса расширения. Go-транспорты линкуются в **тот же** gomobile-фреймворк (в процессе может быть только
+   один Go runtime — два xcframework'а от gomobile конфликтуют символами `runtime.*`). Rust-транспорты
+   (SlipStream, CSQTT rust-client/CSQTTR, AIVPN) — `staticlib` с C ABI, вызываются из Go через cgo или из Swift.
+2. **Память расширения ~50 МБ** (jetsam убивает процесс без предупреждения). Меры: `debug.SetMemoryLimit(30 МБ)`
+   и `GOGC=50` в `rlios.NewTunnel`, тег `with_low_memory`, один стек (gVisor или system, не mixed), Xray
+   стартует лениво только когда нужен, нативные транспорты — по одному на профиль, без пулов воркеров из
+   десятков горутин с большими буферами. Тяжёлое (проверка конфига, тесты пинга до подключения, импорт,
+   деплой по SSH) делает приложение, а не расширение.
+3. **Нет per-app VPN** для обычного приложения (только MDM). Раздельное туннелирование — по доменам/IP/rule-set,
+   а не по пакетам приложений (`TunApplicationPolicy.kt`, `AppManagerActivity.kt` не переносятся).
+4. **Нет `protect(fd)`.** Сокеты расширения и так не попадают в собственный туннель; `UsePlatformAutoDetectInterfaceControl`
+   = true и no-op. Дескриптор utun ищется перебором (`UTUN_OPT_IFNAME`), без приватного API.
+5. **App Store.** Нужен Apple Developer Program, entitlement `packet-tunnel-provider`, App Group; VPN-приложение
+   публикуется только от организации (не от физлица) — правило 5.4. Динамическая загрузка кода запрещена
+   (2.5.2): транспорты нельзя докачивать, только линковать. Скачивание бинарников «ядер» (как дополнительные
+   ядра на Android) — ⛔. WebView-капча VK — разрешена (WKWebView в приложении).
+6. **Фон.** Приложение не живёт в фоне: обновление подписок по расписанию — `BGAppRefreshTask` (неточное
+   время), уведомления о результатах — локальные. Всё, что должно работать постоянно (автоселектор,
+   переподключения транспортов), живёт в расширении.
+7. **Wi‑Fi SSID** — только с entitlement Access WiFi Information + разрешением геолокации.
+8. **Сборка только на macOS** — CI `macos-15`; Windows-машина разработчика собирает лишь Go-часть.
+
+## 3. Матрица протоколов
+
+### 3.1 Ядро sing-box / Xray (в `core`, без процессов)
+
+| Протокол | Android | iOS: план | Статус |
+|---|---|---|---|
+| VLESS (TLS, REALITY, Vision; tcp/ws/grpc/h2/httpupgrade) | `outbound/types/Vless.kt` | `links.go` → sing-box `vless` | 🟡 |
+| VLESS xhttp/splithttp (Xray) | `XrayVless.kt`, `bg/CoreRuntime.kt` (Xray in-process) | `StartOptions.XrayConfig` + socks-мост; Xray уже слинкован | ⏳ этап 2 |
+| VMess | `Vmess.kt` | `links.go` (v2rayN base64 и URI) | 🟡 |
+| Trojan | `Trojan.kt` | `links.go` | 🟡 |
+| Shadowsocks (+obfs-local, v2ray-plugin, 2022) | `Shadowsocks.kt` | `links.go` | 🟡 (плагины — проверить: на Android это тоже in-core) |
+| ShadowsocksR | `ShadowsocksR.kt` | ядро (`internal/ssr`), нужен парсер `ssr://` | ⏳ этап 2 |
+| SOCKS 4/4a/5, HTTP(S) | `Socks.kt`, `Http.kt` | `links.go` | 🟡 |
+| SSH | `Ssh.kt` | ядро `ssh`, парсер | ⏳ этап 2 |
+| Hysteria / Hysteria2 (port hopping, salamander) | `Hysteria.kt` | `links.go` | 🟡 |
+| TUIC v5 | `Tuic.kt` | `links.go` | 🟡 |
+| AnyTLS | `AnyTls.kt` | `links.go` | 🟡 |
+| ShadowTLS | `ShadowTls.kt` | ядро, парсер/редактор | ⏳ этап 2 |
+| NaïveProxy | `Naive.kt` (cronet-go) | нужна iOS-сборка cronet (`with_naive_outbound`); сейчас тег выключен | ⏳ этап 4 |
+| Mieru, Snell, Juicity | `Mieru.kt`, `Snell.kt`, `Juicity.kt` | ядро (форк sing-box / `internal/juicity`), парсеры | ⏳ этап 2 |
+| MASQUE | `Masque.kt` | ядро `masque`, парсер | ⏳ этап 2 |
+| TrustTunnel | `TrustTunnel.kt` + `scripts/patch_mobile_trusttunnel.py` | ядро + перенос патча в iOS-сборку | ⏳ этап 2 |
+| WireGuard | `WireGuard.kt` | endpoint `wireguard` | 🟡 |
+| AmneziaWG (jc/jmin/jmax/s1–s4/h1–h4/i1–i5) | `WireGuard.kt` | блок `amnezia_wg` форка | 🟡 |
+| WG-обфускация: wg-obfuscator, Phobos, wgobfs | `scripts/patch_mobile_obfs.py`, `core-patches/obfs` | перенести патч в `prepare_core_ios.sh` | ⏳ этап 2 |
+| OpenVPN | `OpenVpn.kt` | ядро `with_openvpn` (включён) + парсер .ovpn | ⏳ этап 2 (собирается) |
+| OpenConnect | `OpenConnect.kt`, `ui/OpenConnectAuthDialog.kt` | ядро `with_openconnect` (включён) + диалог аутентификации | ⏳ этап 2 |
+| IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | тот же патч; альтернатива — системный `NEVPNProtocolIKEv2` (без цепочек) | ⏳ этап 2 |
+| WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | `mobile.WarpRegister` уже в ядре + патч | ⏳ этап 2 |
+| DNSTT / VayDNS (in-core режим) | `Dnstt.kt` | ядро `dnstt` (есть в форке) | ⏳ этап 2 |
+| MasterDNS (in-core режим) | `MasterDns.kt` | ядро `masterdns` | ⏳ этап 2 |
+| Custom outbound / полный конфиг sing-box и Xray | `Custom.kt`, `ui/json` | импорт JSON уже есть (`parseJSON`), полный конфиг — этап 2 | 🟡 |
+| Цепочки (chain / detour) | `Chain.kt` | `detour` в config builder | ⏳ этап 2 |
+| Автоселектор (urltest/свой) | `AutoSelector.kt`, `bg/autoselector/*`, `core/mobile/autoselector.go` | API уже в ядре; UI + группа в конфиге | ⏳ этап 2 |
+
+### 3.2 Нативные транспорты (на Android — отдельные процессы)
+
+Для каждого: исходник закреплён в `transport-sources.lock.json` / `native-transports.lock.json` RawlineMobile и
+`transport-sources.lock.json` Rawline; iOS-план — пакет Go (или Rust staticlib), регистрирующийся через
+`rlios.RegisterCarrier`, слушающий SOCKS на loopback; сборка из тех же коммитов.
+
+| Транспорт | Android | Язык / исходник | iOS: план | Этап |
+|---|---|---|---|---|
+| qWDTT | `Qwdtt.kt`, `libqwdtt.so`, `scripts/prepare_android_qwdtt.py`, `bg/carrier/*` | Go, Rawline `qwdtt/` | библиотека из `qwdtt/` (bridge_socks.go уже даёт SOCKS) | 3 |
+| MRTT | `Mrtt.kt`, `libmrtt.so`, `scripts/build_mrtt.sh` | Go, ttrroyy/MRTT `go_client` | библиотека `go_client` (воркеры, liveness, VK Teams/MAX) | 3 |
+| CSQTT (+compat, rebirth, CSQTTR) | `Csqtt.kt`, `libcsqtt_*.so`, `libcsqttr.so`, `bg/carrier/CsqttEpoch.kt` | Go (csqtt-rebirth) + Rust (rust-client, CSQTTR) | Go-часть в фреймворк, Rust — staticlib `aarch64-apple-ios` | 3–4 |
+| WDTT Plus (TARVIS) | `WdttPlus.kt`, `libwdttplus.so`, `bg/carrier/WdttPlus*.kt` | Go, Ivan4537/WDTT-Plus + `core-patches/carrier-socks/wdttplus` | библиотека + патчи netstack/source-port | 3 |
+| FreeTurn | `Freeturn.kt`, `libfreeturn.so`, `bg/carrier/FreeTurnRetry.kt` | Go, free-turn-proxy + Rawline `freeturn/` | библиотека; FreeTurn 5 требует Go 1.27.4 — выровнять тулчейн | 3 |
+| olcRTC | `OlcRtc.kt`, `libolcrtc.so`, `carriers/olcrtc` | Go (pion WebRTC) | библиотека; проверить память pion | 4 |
+| OpenFlux / OpenFluxKey | `OpenFlux.kt`, `OpenFluxKey.kt`, `carriers/openflux*` | Go | библиотека | 4 |
+| DNS-туннели: DNSTT/VayDNS (процесс), MasterDNS/StormDNS, CottenDNS, Soar | `DnsTunnel.kt`, `libdnstun.so`, `libmasterdns.so`, `libcottendns.so`, `libsoar.so`, `carriers/dnstun` | Go | одна библиотека `dnstun` + отдельные движки | 4 |
+| SlipStream | `DnsTunnel.kt` (`type=slipstream`), `libslipstream.so` | Rust (slipstream-rust, picoquic C) | staticlib для iOS + C-обвязка | 4 |
+| SSTP | `Sstp.kt`, `libsstp.so`, `carriers/sstp` | Go (свой PPP/SSTP стек) | библиотека (SOCKS уже есть: `socks5.go`) | 3 |
+| AIVPN | `Aivpn.kt`, `libaivpn.so` | Rust | staticlib | 5 |
+| S3 Bypass | `S3Bypass.kt`, `libs3bypass.so` | Go, Xray-core-fedarisha | вариант Xray в одном runtime конфликтует с основным Xray — нужен отдельный пакет-фасад или общий форк | 5 |
+| VK call hash / ссылки звонков | `VkCallHash.kt` | Kotlin | перенести в Go `rlios` | 3 |
+
+### 3.3 VK / VK Teams / MAX: учётные записи и TURN-креды
+
+| Функция | Android | iOS: план | Этап |
+|---|---|---|---|
+| Вход VK (OAuth, токен) | `bg/carrier/VkRelayLogin.kt`, `VkRelayOAuth.kt`, `VkTokenRequest.kt`, `ui/VkRelayActivity.kt` | `ASWebAuthenticationSession`/WKWebView в приложении, токен в Keychain (shared access group) | 3 |
+| MAX аккаунт | `bg/carrier/MaxAccount.kt`, `ui/MaxLoginActivity.kt` | то же | 3 |
+| Капча VK (headless + ручная) | `HeadlessCaptcha.kt`, `CarrierCaptchaBridge.kt`, `ui/MobileCaptchaController.kt`, `CaptchaAutoScripts.kt` | WKWebView в приложении; запрос из расширения через App Group + локальное уведомление | 3 |
+| TURN-аккаунты, пул, ротация | `TurnAccountHelper.kt`, `CarrierPool.kt`, `NativeSessionPolicy.kt` | Go-сторона транспортов + хранение в App Group | 3 |
+| Account Lab | `bg/carrier/AccountLab.kt`, `ui/AccountLabFragment.kt` | экран в приложении | 5 |
+| Hash check / health | `CarrierHashCheck.kt`, `NativeTransportHealth.kt`, `NativeProbeStartupGate.kt` | в Go вместе с транспортами | 3 |
+
+### 3.4 Остальные функции
+
+| Функция | Android | iOS: план | Статус |
+|---|---|---|---|
+| Импорт: буфер обмена, ввод ссылки | `ui/MainActivity.kt`, `outbound/import` | `ProfileStore.importText` | 🟡 |
+| Импорт: QR (камера/фото) | `ui/ScannerActivity.kt` | VisionKit `DataScannerViewController` | ⏳ этап 2 |
+| Импорт: файл, Clash YAML | `outbound/import/ClashYaml.kt` | `fileImporter` + парсер Clash в Go | ⏳ этап 2 |
+| Deep link `rawline://import?url=` | — | `onOpenURL` | 🟡 |
+| Подписки: base64/строки | `group/SubscriptionFetch.kt` | `ProfileStore.update` + `ParseLinks` | 🟡 |
+| Подписки: метаданные, фильтры, шифрование, маршруты провайдера, расписание | `group/Subscription*.kt`, `ProviderRoute*.kt` | перенос в Go + `BGAppRefreshTask` | ⏳ этап 2–5 |
+| Пинг / URL-тест / IP-тест / скорость / тесты сервисов | `bg/test/*`, `core/mobile/test.go`, `servicetest.go` | API ядра уже в фреймворке; вызов из приложения (до подключения) и через провайдер (при подключении) | ⏳ этап 2 |
+| Маршрутизация, rule-set, geo | `route/*`, `ui/route`, `MobileRoutingFragment.kt`, `ProviderRouting*` | config builder: rule-set (remote), geo-assets в `basePath` | ⏳ этап 2 (есть bypass LAN, домены/CIDR напрямую) |
+| DNS-настройки | `ui/settings`, `DnsServerSuggestions.kt` | `SettingsView` | 🟡 |
+| Статистика, соединения, графики | `bg/LiveStats.kt`, `ui/CurrentConnectionsFragment.kt`, `LiveGraphsFragment.kt` | `handleAppMessage` + `mobile.Instance` API | ⏳ этап 2 |
+| Журнал | `ui/LogcatFragment.kt` | файл в App Group, `LogView` | 🟡 |
+| Деплой сервера по SSH (MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn), управление клиентами, QR | `deploy/*`, `ui/Deploy*`, `*ClientsActivity.kt` | Go-SSH (`golang.org/x/crypto/ssh`) в фреймворке, экраны SwiftUI; работает в приложении | ⏳ этап 5 |
+| Бэкап/восстановление, WebDAV, формат `.rwl` | `database/backup/*` | тот же формат через Go | ⏳ этап 5 |
+| Виджет, Quick Settings tile, ярлыки | `appwidget`, `bg/TileService.kt`, `Quick*Shortcut.kt` | WidgetKit + `ControlWidget` (iOS 18), App Intents/Shortcuts | ⏳ этап 5 |
+| Per-app proxy | `TunApplicationPolicy.kt`, `AppListActivity.kt` | — | ⛔ (см. §2.3) |
+| Дополнительные ядра / загрузка бинарников | `update/*` | — | ⛔ (App Store 2.5.2) |
+| Обновления приложения | `update/*` | TestFlight / App Store | ⛔ своё обновление |
+| Дашборд sing-box (clash API) | `bg/SingBoxDashboard.kt` | `with_clash_api` есть; WKWebView на loopback | ⏳ этап 5 |
+| Диагностика | `bg/CoreDiagnostics.kt`, `core/mobile/diagnostics.go` | экспорт через Share Sheet | ⏳ этап 5 |
+| Локализация | `res/values*` | String Catalog (ru — основной, en) | 🟡 ru в коде |
+
+## 4. Этапы
+
+1. **Каркас (этот коммит).** Репозиторий, XcodeGen-проект, приложение + Network Extension, gomobile
+   `RawlineCore.xcframework` из `core/mobile` + `go/rlios`, CI на macOS (unsigned IPA), разбор основных ссылок,
+   подписок и sing-box JSON, сборка конфига, запуск ядра в расширении.
+2. **Ядро полностью.** Все in-core протоколы (§3.1): парсеры и редакторы профилей, Xray (xhttp), патчи
+   RawlineMobile (`patch_mobile_obfs/trusttunnel/socks/warp.py`) в iOS-сборке, цепочки, автоселектор,
+   маршрутизация с rule-set, тесты пинга/скорости, статистика через provider messages, QR-сканер, Clash.
+   Первый запуск на устройстве, замер памяти расширения.
+3. **VK-транспорты (Go).** qWDTT → MRTT → WDTT Plus → CSQTT (Go) → FreeTurn → SSTP: каждый — пакет с
+   `RegisterCarrier`, вход VK/MAX, капча, TURN-аккаунты. Замер памяти на каждом.
+4. **Остальные транспорты.** olcRTC, OpenFlux, DNS-туннели (dnstun, MasterDNS, CottenDNS, Soar), SlipStream и
+   CSQTT Rust (staticlib), NaïveProxy (cronet для iOS).
+5. **Остальное.** Деплой по SSH, Account Lab, бэкап/WebDAV, виджеты/Shortcuts, AIVPN, S3 Bypass, SQLite,
+   локализация, TestFlight.
+
+## 5. Как добавить нативный транспорт
+
+1. Закрепить исходник (коммит + sha256 бандла) как в RawlineMobile `transport-sources.lock.json`.
+2. В `scripts/prepare_core_ios.sh` положить пакет в `RawlineCore/rlios/<name>` (или `go get` по коммиту) и
+   файл `go/rlios/carrier_<name>.go` с `func init() { RegisterCarrier("<name>", ...) }`.
+3. Запуск — горутина, слушающая `127.0.0.1:0`; `Start` возвращает адрес; config builder ставит
+   `socks`-outbound на него (как `CarrierPlan.outbound()` на Android).
+4. Ничего не писать в stdout/stderr как протокол обмена (на Android часть транспортов общается с приложением
+   через stdout процесса) — заменить на Go-каналы/колбэки `TunnelHost`.
+5. Замерить пик памяти расширения в Instruments; бюджет на транспорт — ≤ 15 МБ сверх ядра.

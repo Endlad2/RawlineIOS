@@ -50,7 +50,7 @@ jobs:
         id: cache
         uses: actions/cache@v6
         with:
-          path: Frameworks/Rawline.xcframework
+          path: Frameworks/RawlineCore.xcframework
           key: rawline-xcframework-${{ env.RAWLINE_CORE_REF }}-${{ hashFiles('go/rlios/*.go', 'go/patches/**', 'scripts/*_core_ios.sh', 'core.properties') }}
       - uses: actions/setup-go@v7
         if: steps.cache.outputs.cache-hit != 'true'
@@ -70,16 +70,16 @@ jobs:
           go install github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION
           go install github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Build Rawline.xcframework
+      - name: Build RawlineCore.xcframework
         if: steps.cache.outputs.cache-hit != 'true'
         run: bash scripts/build_core_ios.sh "$CORE_DIR" "$GITHUB_WORKSPACE/Frameworks"
       - name: Size report
         run: |
-          du -sh Frameworks/Rawline.xcframework/*/
-          ls -l Frameworks/Rawline.xcframework/ios-arm64/Rawline.framework/
+          du -sh Frameworks/RawlineCore.xcframework/*/
+          ls -l Frameworks/RawlineCore.xcframework/ios-arm64/RawlineCore.framework/
       - uses: actions/upload-artifact@v7
         with:
-          name: Rawline.xcframework
+          name: RawlineCore.xcframework
           path: Frameworks/
           retention-days: 14
 
@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: Rawline.xcframework
+          name: RawlineCore.xcframework
           path: Frameworks/
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -105,7 +105,7 @@ jobs:
           xcodebuild -project Rawline.xcodeproj -scheme Rawline -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 \
-            || { grep -E 'error:|ld: ' "$RUNNER_TEMP/xcodebuild.log" | head -80; tail -40 "$RUNNER_TEMP/xcodebuild.log"; exit 1; }
+            || { grep -E -A2 'error:|ld: |Undefined symbols|referenced from' "$RUNNER_TEMP/xcodebuild.log" | head -150; tail -40 "$RUNNER_TEMP/xcodebuild.log"; exit 1; }
           grep -E 'warning: .*\.swift' "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -40 || true
           test -d build/Build/Products/Release-iphoneos/Rawline.app
           test -f build/Build/Products/Release-iphoneos/Rawline.app/PlugIns/RawlineTunnel.appex/RawlineTunnel
@@ -126,5 +126,5 @@ jobs:
           xcodebuild -project Rawline.xcodeproj -scheme Rawline -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
             CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xcodebuild-sim.log" 2>&1 \
-            || { grep -E 'error:|ld: ' "$RUNNER_TEMP/xcodebuild-sim.log" | head -80; tail -40 "$RUNNER_TEMP/xcodebuild-sim.log"; exit 1; }
+            || { grep -E -A2 'error:|ld: |Undefined symbols|referenced from' "$RUNNER_TEMP/xcodebuild-sim.log" | head -150; tail -40 "$RUNNER_TEMP/xcodebuild-sim.log"; exit 1; }
           test -d build-sim/Build/Products/Debug-iphonesimulator/Rawline.app
