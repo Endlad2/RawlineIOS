@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: Frameworks/RawlineCore.xcframework
-          key: rawline-xcframework-${{ env.RAWLINE_CORE_REF }}-${{ hashFiles('go/rlios/*.go', 'go/patches/**', 'scripts/*_core_ios.sh', 'core.properties') }}
+          key: rawline-xcframework-${{ env.RAWLINE_CORE_REF }}-${{ hashFiles('go/rlios/*.go', 'go/patches/**', 'scripts/*_core_ios.sh', 'core.properties', 'third_party/rawlinemobile/**') }}
       - uses: actions/setup-go@v7
         if: steps.cache.outputs.cache-hit != 'true'
         with:

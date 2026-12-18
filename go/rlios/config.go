@@ -1,7 +1,6 @@
 package rlios
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -34,7 +33,8 @@ func DefaultSettings() Settings {
 		RemoteDNS: "https://1.1.1.1/dns-query",
 		DirectDNS: "local",
 		Stack:     "gvisor",
-		MTU:       9000,
+		// 0: sing-box picks 4064 inside a Network Extension (utun slows down sharply above it).
+		MTU:       0,
 		IPv6:      true,
 		BypassLAN: true,
 		Sniff:     true,
@@ -96,10 +96,19 @@ func dnsServer(tag, address, detour string) (map[string]any, error) {
 	return server, nil
 }
 
-// BuildConfig assembles the sing-box config the extension runs for one profile.
-func BuildConfig(profile Profile, settings Settings) (string, error) {
-	if !profile.Supported || profile.Outbound == nil {
-		return "", fmt.Errorf("%s: %s", profile.Type, firstNonEmpty(profile.Note, "not supported on iOS yet"))
+// RunConfig is what the extension runs: a sing-box config and, for Xray profiles, an Xray config
+// behind a loopback SOCKS bridge whose port the extension assigns (AssignBridgePort).
+type RunConfig struct {
+	Core map[string]any `json:"core"`
+	Xray map[string]any `json:"xray,omitempty"`
+	// Xray outbound domain strategy for RawlineCore's Xray DNS through sing-box.
+	XrayDNSStrategy string `json:"xray_dns_strategy,omitempty"`
+}
+
+// BuildConfig assembles the configs the extension runs for one profile.
+func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
+	if !profile.Supported || (profile.Outbound == nil && profile.Xray == nil) {
+		return RunConfig{}, fmt.Errorf("%s: %s", profile.Type, firstNonEmpty(profile.Note, "not supported on iOS yet"))
 	}
 	d := DefaultSettings()
 	if settings.LogLevel == "" {
@@ -111,26 +120,32 @@ func BuildConfig(profile Profile, settings Settings) (string, error) {
 	if settings.Stack == "" {
 		settings.Stack = d.Stack
 	}
-	if settings.MTU <= 0 {
-		settings.MTU = d.MTU
-	}
 
+	var run RunConfig
 	proxy := map[string]any{}
-	for k, v := range profile.Outbound {
-		proxy[k] = v
+	if profile.Xray != nil {
+		auth := randomAuth()
+		run.Xray = xrayRunConfig(profile.Xray, auth, settings.LogLevel)
+		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
+		proxy = map[string]any{"type": "socks", "server": "127.0.0.1", "server_port": 0, "version": "5",
+			"username": auth, "password": auth}
+	} else {
+		for k, v := range profile.Outbound {
+			proxy[k] = v
+		}
+		if _, ok := proxy["type"].(string); !ok {
+			return RunConfig{}, errors.New("outbound has no type")
+		}
 	}
 	proxy["tag"] = tagProxy
-	if _, ok := proxy["type"].(string); !ok {
-		return "", errors.New("outbound has no type")
-	}
 
 	remoteDNS, err := dnsServer(tagDNSRemote, settings.RemoteDNS, tagProxy)
 	if err != nil {
-		return "", err
+		return RunConfig{}, err
 	}
 	directDNS, err := dnsServer(tagDNSDirect, settings.DirectDNS, "")
 	if err != nil {
-		return "", err
+		return RunConfig{}, err
 	}
 	strategy := "prefer_ipv4"
 	address := []string{"172.19.0.1/30"}
@@ -160,6 +175,17 @@ func BuildConfig(profile Profile, settings Settings) (string, error) {
 		dnsRules = append(dnsRules, map[string]any{"domain_suffix": settings.DirectDomains, "server": tagDNSDirect})
 	}
 
+	tun := map[string]any{
+		"type":         "tun",
+		"tag":          "tun-in",
+		"address":      address,
+		"auto_route":   true,
+		"strict_route": settings.StrictRoute,
+		"stack":        settings.Stack,
+	}
+	if settings.MTU > 0 {
+		tun["mtu"] = settings.MTU
+	}
 	config := map[string]any{
 		"log": map[string]any{"level": settings.LogLevel, "timestamp": true},
 		"dns": map[string]any{
@@ -168,15 +194,7 @@ func BuildConfig(profile Profile, settings Settings) (string, error) {
 			"final":    tagDNSRemote,
 			"strategy": strategy,
 		},
-		"inbounds": []any{map[string]any{
-			"type":         "tun",
-			"tag":          "tun-in",
-			"address":      address,
-			"mtu":          settings.MTU,
-			"auto_route":   true,
-			"strict_route": settings.StrictRoute,
-			"stack":        settings.Stack,
-		}},
+		"inbounds":  []any{tun},
 		"outbounds": []any{map[string]any{"type": "direct", "tag": tagDirect}},
 		"route": map[string]any{
 			"rules":                   rules,
@@ -184,17 +202,18 @@ func BuildConfig(profile Profile, settings Settings) (string, error) {
 			"auto_detect_interface":   true,
 			"default_domain_resolver": tagDNSDirect,
 		},
+		// In a Network Extension (UnderNetworkExtension, patch_core_ios.py) sing-box watches
+		// DISPATCH_MEMORYPRESSURE against the 50 MB budget and closes connections under pressure, so
+		// heavy transports (xhttp through Xray, QUIC) shed load instead of jetsam killing the tunnel.
+		"services": []any{map[string]any{"type": "oom-killer", "tag": "oom-killer"}},
 	}
 	if profile.Endpoint {
 		config["endpoints"] = []any{proxy}
 	} else {
 		config["outbounds"] = append([]any{proxy}, config["outbounds"].([]any)...)
 	}
-	b, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
+	run.Core = config
+	return run, nil
 }
 
 func firstNonEmpty(values ...string) string {

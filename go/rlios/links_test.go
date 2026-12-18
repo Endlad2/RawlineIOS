@@ -59,8 +59,9 @@ func TestVLESSWebSocketEarlyData(t *testing.T) {
 }
 
 func TestVLESSXHTTPNeedsXray(t *testing.T) {
-	if _, err := ParseLink("vless://uuid@h.example:443?type=xhttp&security=tls"); err == nil {
-		t.Fatal("xhttp must be refused until the Xray stage")
+	p := mustParse(t, "vless://uuid@h.example:443?type=xhttp&security=tls")
+	if p.Xray == nil || get(p.Xray, "streamSettings", "tlsSettings", "serverName") != "h.example" {
+		t.Fatalf("xhttp must go to Xray: %+v", p)
 	}
 }
 

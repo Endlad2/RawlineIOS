@@ -55,12 +55,26 @@ final class VPNController: ObservableObject {
             var error: NSError?
             let config = RliosBuildConfigJSON(profile.json, settings.json, &error)
             if let error { throw error }
-            if !RliosCheckConfig(config, &error), let error { throw error }
+            if !RliosCheckRunConfig(config, &error), let error { throw error }
             try config.write(to: AppGroup.activeConfigFile, atomically: true, encoding: .utf8)
             let manager = try await prepareManager()
             try manager.connection.startVPNTunnel()
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    /// Footprint of the extension against its ~50 MB jetsam budget, for the home screen.
+    func memoryStatus() async -> TunnelMemory? {
+        guard status == .connected, let session = manager?.connection as? NETunnelProviderSession else { return nil }
+        return await withCheckedContinuation { continuation in
+            do {
+                try session.sendProviderMessage(Data("memory".utf8)) { data in
+                    continuation.resume(returning: data.flatMap { try? JSONDecoder().decode(TunnelMemory.self, from: $0) })
+                }
+            } catch {
+                continuation.resume(returning: nil)
+            }
         }
     }
 
@@ -70,6 +84,17 @@ final class VPNController: ObservableObject {
 
     var isActive: Bool {
         [.connected, .connecting, .reasserting].contains(status)
+    }
+}
+
+struct TunnelMemory: Decodable {
+    var footprint: UInt64
+    var heap: UInt64
+    var limit: UInt64
+
+    var text: String {
+        let mb = { (v: UInt64) in String(format: "%.1f", Double(v) / 1_048_576) }
+        return "Память туннеля: \(mb(footprint)) / \(mb(limit)) МБ"
     }
 }
 

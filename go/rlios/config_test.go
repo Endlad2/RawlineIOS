@@ -9,12 +9,14 @@ import (
 func buildFor(t *testing.T, link string, settings Settings) map[string]any {
 	t.Helper()
 	p := mustParse(t, link)
-	text, err := BuildConfig(p, settings)
+	run, err := BuildConfig(p, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Round-trip through JSON, as the app and the extension see it.
+	b, _ := json.Marshal(run.Core)
 	var config map[string]any
-	if err := json.Unmarshal([]byte(text), &config); err != nil {
+	if err := json.Unmarshal(b, &config); err != nil {
 		t.Fatal(err)
 	}
 	return config
@@ -33,6 +35,12 @@ func TestBuildConfigOutbound(t *testing.T) {
 	tun := c["inbounds"].([]any)[0].(map[string]any)
 	if tun["type"] != "tun" || len(tun["address"].([]any)) != 2 {
 		t.Fatalf("bad tun %v", tun)
+	}
+	if _, ok := tun["mtu"]; ok {
+		t.Fatal("default MTU must be left to sing-box (4064 in a Network Extension)")
+	}
+	if svc := c["services"].([]any)[0].(map[string]any); svc["type"] != "oom-killer" {
+		t.Fatalf("oom-killer service missing: %v", c["services"])
 	}
 	servers := c["dns"].(map[string]any)["servers"].([]any)
 	remote := servers[0].(map[string]any)
@@ -75,5 +83,66 @@ func TestDNSServerForms(t *testing.T) {
 	s, _ := dnsServer("t", "tls://dns.google:853", "")
 	if s["server_port"] != 853 || s["domain_resolver"] != tagDNSDirect {
 		t.Fatalf("bad %v", s)
+	}
+}
+
+func TestXHTTPGoesThroughXrayBridge(t *testing.T) {
+	link := "vless://uuid@x.example.com:443?type=xhttp&security=reality&sni=www.apple.com&pbk=PK&sid=ab&mode=packet-up&path=%2Fxh&extra=%7B%22xmux%22%3A%7B%22maxConcurrency%22%3A%228%22%7D%7D#xh"
+	p := mustParse(t, link)
+	if p.Xray == nil || p.Outbound != nil || !p.Supported {
+		t.Fatalf("xhttp must become an Xray profile: %+v", p)
+	}
+	stream := p.Xray["streamSettings"].(map[string]any)
+	x := stream["xhttpSettings"].(map[string]any)
+	if stream["network"] != "xhttp" || x["mode"] != "packet-up" || x["path"] != "/xh" || get(x, "xmux", "maxConcurrency") != "8" {
+		t.Fatalf("bad xhttp stream %v", stream)
+	}
+	if get(stream, "realitySettings", "publicKey") != "PK" || get(stream, "realitySettings", "serverName") != "www.apple.com" {
+		t.Fatalf("bad reality %v", stream)
+	}
+
+	run, err := BuildConfig(p, DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.AssignBridgePort(40123); err != nil {
+		t.Fatal(err)
+	}
+	proxy := run.Core["outbounds"].([]any)[0].(map[string]any)
+	in := run.Xray["inbounds"].([]any)[0].(map[string]any)
+	if proxy["type"] != "socks" || proxy["server_port"] != 40123 || in["port"] != 40123 {
+		t.Fatalf("bridge ports %v / %v", proxy, in)
+	}
+	accounts := get(in, "settings", "accounts").([]any)[0].(map[string]any)
+	if accounts["user"] != proxy["username"] || accounts["pass"] != proxy["password"] || len(proxy["username"].(string)) != 32 {
+		t.Fatal("bridge credentials must match and be random")
+	}
+	if get(run.Xray, "policy", "levels", "0", "bufferSize") != 4 {
+		t.Fatal("Xray must run with small per-connection buffers on iOS")
+	}
+	if get(run.Xray, "log", "access") != "none" {
+		t.Fatal("no access log in the extension")
+	}
+}
+
+func TestVLESSRealityStaysOnSingBox(t *testing.T) {
+	p := mustParse(t, "vless://u@h.example:443?type=tcp&security=reality&pbk=K&sni=a.com")
+	if p.Xray != nil || p.Outbound == nil {
+		t.Fatal("plain REALITY must stay on sing-box (lighter)")
+	}
+	p = mustParse(t, "vless://u@h.example:443?type=tcp&security=reality&pbk=K&sni=a.com&pqv=MLDSA")
+	if p.Xray == nil || get(p.Xray, "streamSettings", "realitySettings", "mldsa65Verify") != "MLDSA" {
+		t.Fatal("ML-DSA REALITY needs Xray")
+	}
+	p = mustParse(t, "vless://u@h.example:443?type=tcp&security=tls&encryption=mlkem768x25519plus.native.0rtt.KEY")
+	if p.Xray == nil || get(p.Xray, "settings", "encryption") != "mlkem768x25519plus.native.0rtt.KEY" {
+		t.Fatal("VLESS Encryption needs Xray")
+	}
+}
+
+func TestXrayJSONOutbound(t *testing.T) {
+	profiles, err := ParseText(`{"protocol":"vless","tag":"x","settings":{"address":"a","port":1,"id":"u"},"streamSettings":{"network":"xhttp"}}`)
+	if err != nil || len(profiles) != 1 || profiles[0].Xray == nil || profiles[0].Name != "x" {
+		t.Fatalf("%+v %v", profiles, err)
 	}
 }

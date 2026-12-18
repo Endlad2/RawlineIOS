@@ -16,10 +16,13 @@ import (
 // endpoint) without its tag; the config builder tags it. Native transports that are not linked into
 // the iOS core yet keep their link and stay Supported=false until their stage lands (see PORTING.md).
 type Profile struct {
-	Name      string         `json:"name"`
-	Type      string         `json:"type"`
-	Link      string         `json:"link,omitempty"`
-	Outbound  map[string]any `json:"outbound,omitempty"`
+	Name     string         `json:"name"`
+	Type     string         `json:"type"`
+	Link     string         `json:"link,omitempty"`
+	Outbound map[string]any `json:"outbound,omitempty"`
+	// Xray is an Xray outbound for links sing-box cannot carry; the extension runs it behind a
+	// loopback SOCKS bridge (see xray.go).
+	Xray      map[string]any `json:"xray,omitempty"`
 	Endpoint  bool           `json:"endpoint,omitempty"`
 	Native    bool           `json:"native,omitempty"`
 	Supported bool           `json:"supported"`
@@ -136,7 +139,11 @@ func ParseLink(link string) (Profile, error) {
 	p.Link = link
 	p.Supported = true
 	if p.Name == "" {
-		p.Name = fmt.Sprintf("%s %v:%v", p.Type, p.Outbound["server"], p.Outbound["server_port"])
+		if p.Outbound != nil {
+			p.Name = fmt.Sprintf("%s %v:%v", p.Type, p.Outbound["server"], p.Outbound["server_port"])
+		} else {
+			p.Name = p.Type
+		}
 	}
 	return p, nil
 }
@@ -357,6 +364,14 @@ func parseVLESS(link string) (Profile, error) {
 		return Profile{}, err
 	}
 	q := u.Query()
+	if vlessNeedsXray(q) {
+		x, err := xrayVLESSOutbound(u, q, server, port)
+		if err != nil {
+			return Profile{}, err
+		}
+		return Profile{Name: fragmentName(link, ""), Type: "vless", Xray: x,
+			Note: "Xray: " + normalizeXrayNetwork(firstNonEmpty(first(q, "type", "net"), "raw"))}, nil
+	}
 	out := map[string]any{"type": "vless", "server": server, "server_port": port, "uuid": u.User.Username()}
 	if flow := q.Get("flow"); flow != "" {
 		out["flow"] = flow
@@ -372,7 +387,7 @@ func parseVLESS(link string) (Profile, error) {
 	transport, ok := transportOptions(first(q, "type", "net"), q.Get("host"), q.Get("path"), q.Get("serviceName"), q.Get("headerType"))
 	p := Profile{Name: fragmentName(link, ""), Type: "vless", Outbound: out}
 	if !ok {
-		return Profile{}, fmt.Errorf("transport %q needs the Xray core (later stage)", q.Get("type"))
+		return Profile{}, fmt.Errorf("transport %q is not supported", q.Get("type"))
 	}
 	if transport != nil {
 		out["transport"] = transport
@@ -801,6 +816,11 @@ var proxyTypes = map[string]bool{
 	"openvpn": true, "openconnect": true, "masque": true, "dnstt": true, "masterdns": true, "trusttunnel": true,
 }
 
+var xrayProxyProtocols = map[string]bool{
+	"vless": true, "vmess": true, "trojan": true, "shadowsocks": true, "socks": true, "http": true,
+	"wireguard": true, "hysteria": true,
+}
+
 // parseJSON accepts one sing-box outbound, a list of them, or a config with outbounds/endpoints.
 func parseJSON(text string) ([]Profile, error) {
 	var raw any
@@ -825,6 +845,15 @@ func parseJSON(text string) ([]Profile, error) {
 	for _, item := range items {
 		obj, ok := item.(map[string]any)
 		if !ok {
+			continue
+		}
+		if protocol, ok := obj["protocol"].(string); ok && obj["type"] == nil {
+			if !xrayProxyProtocols[protocol] {
+				continue
+			}
+			name, _ := obj["tag"].(string)
+			delete(obj, "tag")
+			profiles = append(profiles, Profile{Name: firstNonEmpty(name, protocol), Type: protocol, Xray: obj, Supported: true, Note: "Xray"})
 			continue
 		}
 		typ, _ := obj["type"].(string)

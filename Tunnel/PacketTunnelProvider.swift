@@ -57,8 +57,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
-        // Stage 2: status, traffic counters and URL tests over this channel.
-        completionHandler?(nil)
+        switch String(decoding: messageData, as: UTF8.self) {
+        case "memory":
+            completionHandler?(tunnel.map { Data($0.memoryStatus().utf8) })
+        default:
+            completionHandler?(nil)
+        }
     }
 
     private func startPathMonitor() {

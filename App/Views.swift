@@ -5,6 +5,7 @@ import UIKit
 struct HomeView: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var vpn: VPNController
+    @State private var memory: TunnelMemory?
 
     var body: some View {
         NavigationStack {
@@ -34,12 +35,22 @@ struct HomeView: View {
                 } else {
                     Text("Добавьте сервер на вкладке «Серверы»").foregroundStyle(.secondary)
                 }
+                if let memory {
+                    Text(memory.text).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
                 if let error = vpn.lastError {
                     Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal)
                 }
                 Spacer()
             }
             .navigationTitle("Rawline")
+            .task(id: vpn.status) {
+                memory = nil
+                while vpn.status == .connected, !Task.isCancelled {
+                    memory = await vpn.memoryStatus()
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                }
+            }
         }
     }
 
@@ -161,7 +172,10 @@ struct SettingsView: View {
                     Toggle("IPv6", isOn: $store.settings.ipv6)
                     Toggle("Локальная сеть напрямую", isOn: $store.settings.bypassLAN)
                     Toggle("Sniffing", isOn: $store.settings.sniff)
-                    Stepper("MTU \(store.settings.mtu)", value: $store.settings.mtu, in: 1280...9000, step: 100)
+                    Picker("MTU", selection: $store.settings.mtu) {
+                        Text("Авто (4064)").tag(0)
+                        ForEach([1280, 1400, 1500, 4064, 9000], id: \.self) { Text("\($0)").tag($0) }
+                    }
                 }
                 Section("Журнал") {
                     Picker("Уровень", selection: $store.settings.logLevel) {

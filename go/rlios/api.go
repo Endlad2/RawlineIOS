@@ -24,7 +24,8 @@ func DefaultSettingsJSON() string {
 	return string(b)
 }
 
-// BuildConfigJSON turns a stored profile and the settings into the sing-box config.
+// BuildConfigJSON turns a stored profile and the settings into a RunConfig JSON
+// ({"core": sing-box config, "xray": Xray config or absent}).
 func BuildConfigJSON(profileJSON, settingsJSON string) (string, error) {
 	var profile Profile
 	if err := json.Unmarshal([]byte(profileJSON), &profile); err != nil {
@@ -36,5 +37,10 @@ func BuildConfigJSON(profileJSON, settingsJSON string) (string, error) {
 			return "", errors.New("settings: " + err.Error())
 		}
 	}
-	return BuildConfig(profile, settings)
+	run, err := BuildConfig(profile, settings)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(run)
+	return string(b), err
 }

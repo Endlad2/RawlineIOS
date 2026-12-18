@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
 
 	"RawlineCore/mobile"
+
+	"github.com/sagernet/sing/common/memory"
 
 	"golang.org/x/sys/unix"
 )
@@ -86,14 +89,20 @@ func NewTunnel(host TunnelHost, basePath, workingPath, tempPath string, debugLog
 	return &Tunnel{host: host}, nil
 }
 
-// Start runs one sing-box config (from BuildConfigJSON).
-func (t *Tunnel) Start(config string) error {
+// Start runs a RunConfig (from BuildConfigJSON). For an Xray profile the loopback bridge port is
+// picked here, and Xray starts lazily behind RawlineCore's gate: it only lives while connections use
+// it and retires after xrayIdle, so an idle tunnel does not carry Xray's memory.
+func (t *Tunnel) Start(runConfig string) error {
 	t.access.Lock()
 	defer t.access.Unlock()
 	if t.instance != nil {
 		return errors.New("already started")
 	}
-	instance, err := mobile.NewInstance(&platform{t}, &mobile.StartOptions{CoreConfig: config})
+	options, err := startOptions(runConfig)
+	if err != nil {
+		return err
+	}
+	instance, err := mobile.NewInstance(&platform{t}, options)
 	if err != nil {
 		return err
 	}
@@ -104,6 +113,83 @@ func (t *Tunnel) Start(config string) error {
 	t.instance = instance
 	return nil
 }
+
+const xrayIdleSeconds = 300
+
+func startOptions(runConfig string) (*mobile.StartOptions, error) {
+	var run RunConfig
+	if err := json.Unmarshal([]byte(runConfig), &run); err != nil {
+		return nil, errors.New("run config: " + err.Error())
+	}
+	if run.Core == nil {
+		return nil, errors.New("run config has no core config")
+	}
+	options := &mobile.StartOptions{}
+	if run.Xray != nil {
+		port, err := freeLoopbackPort()
+		if err != nil {
+			return nil, err
+		}
+		if err := run.AssignBridgePort(port); err != nil {
+			return nil, err
+		}
+		xray, err := json.Marshal(run.Xray)
+		if err != nil {
+			return nil, err
+		}
+		options.NeedXray = true
+		options.XrayConfig = string(xray)
+		options.XrayOutboundDNSStrategy = run.XrayDNSStrategy
+		options.XrayLazyStart = true
+		options.XrayIdleSeconds = xrayIdleSeconds
+	}
+	core, err := json.Marshal(run.Core)
+	if err != nil {
+		return nil, err
+	}
+	options.CoreConfig = string(core)
+	return options, nil
+}
+
+func freeLoopbackPort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// CheckRunConfig validates both configs of a RunConfig without starting them (the app calls it
+// before handing the config to the extension).
+func CheckRunConfig(runConfig string) error {
+	options, err := startOptions(runConfig)
+	if err != nil {
+		return err
+	}
+	if err := mobile.CheckConfig(options.CoreConfig); err != nil {
+		return err
+	}
+	if options.NeedXray {
+		return mobile.CheckXrayConfig(options.XrayConfig)
+	}
+	return nil
+}
+
+// MemoryStatus is a JSON snapshot for the app ({"footprint":..,"heap":..,"limit":..} in bytes):
+// footprint is what jetsam counts against the extension.
+func (t *Tunnel) MemoryStatus() string {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	b, _ := json.Marshal(map[string]uint64{
+		"footprint": memory.Total(),
+		"heap":      stats.HeapInuse,
+		"limit":     appleExtensionLimit,
+	})
+	return string(b)
+}
+
+const appleExtensionLimit = 50 << 20
 
 func (t *Tunnel) Stop() error {
 	t.access.Lock()
@@ -123,6 +209,7 @@ func (t *Tunnel) Sleep() {
 	if t.instance != nil {
 		t.instance.Pause()
 	}
+	debug.FreeOSMemory()
 }
 
 func (t *Tunnel) Wake() {
@@ -149,9 +236,6 @@ func (t *Tunnel) UpdateDefaultInterface(name string, index int32, expensive, con
 		instance.ResetNetwork()
 	}
 }
-
-// CheckConfig validates a config without starting it (used by the app before saving).
-func CheckConfig(config string) error { return mobile.CheckConfig(config) }
 
 func CoreVersion() string { return "sing-box " + mobile.Version() + ", Xray " + mobile.XrayVersion() }
 

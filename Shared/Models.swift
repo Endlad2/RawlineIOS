@@ -62,7 +62,8 @@ struct VPNSettings: Codable, Equatable {
     var remoteDNS = "https://1.1.1.1/dns-query"
     var directDNS = "local"
     var stack = "gvisor"
-    var mtu = 9000
+    /// 0 = automatic: sing-box uses 4064 in a Network Extension.
+    var mtu = 0
     var ipv6 = true
     var bypassLAN = true
     var sniff = true
