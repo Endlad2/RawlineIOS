@@ -123,6 +123,20 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseWireGuard(link)
 	case "anytls":
 		p, err = parseAnyTLS(link)
+	case "ssr":
+		p, err = parseSSR(link)
+	case "shadowtls":
+		p, err = parseShadowTLS(link)
+	case "juicity":
+		p, err = parseJuicity(link)
+	case "snell":
+		p, err = parseSnell(link)
+	case "mieru", "mierus":
+		p, err = parseMieru(link)
+	case "ssh":
+		p, err = parseSSH(link)
+	case "tt":
+		p, err = parseTrustTunnel(link)
 	default:
 		if kind, native := nativeSchemes[scheme]; native {
 			return Profile{
@@ -191,7 +205,14 @@ func parseURL(link string) (*url.URL, error) {
 		}
 		rest = userinfo + rest[at:]
 	}
-	return url.Parse(scheme + "://" + rest)
+	u, err := url.Parse(scheme + "://" + rest)
+	if err != nil {
+		return nil, err
+	}
+	// Share links carry base64 keys (WireGuard, SS 2022) in the query: '+' is a literal plus there,
+	// not the form-encoding space url.Query() would make of it.
+	u.RawQuery = strings.ReplaceAll(u.RawQuery, "+", "%2B")
+	return u, nil
 }
 
 // hostPort splits u.Host, accepting bracketed IPv6.

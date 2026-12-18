@@ -94,7 +94,9 @@ struct ProfilesView: View {
                 Section("Серверы") {
                     let list = store.db.profiles
                     ForEach(list) { profile in
-                        Button { store.select(profile) } label: { ProfileRow(profile: profile, selected: profile.id == store.selected?.id) }
+                        Button { store.select(profile) } label: {
+                            ProfileRow(profile: profile, selected: profile.id == store.selected?.id, latency: store.latency[profile.id])
+                        }
                     }
                     .onDelete { store.delete(at: $0, in: list) }
                 }
@@ -102,6 +104,14 @@ struct ProfilesView: View {
             .navigationTitle("Серверы")
             .refreshable { await store.updateAll() }
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if store.testing {
+                        Button { store.stopTests() } label: { ProgressView() }
+                    } else {
+                        Button { store.testAll() } label: { Label("Пинг", systemImage: "speedometer") }
+                            .disabled(store.db.profiles.isEmpty)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button {
@@ -137,6 +147,7 @@ struct ProfilesView: View {
 struct ProfileRow: View {
     let profile: StoredProfile
     let selected: Bool
+    var latency: Int?
 
     var body: some View {
         HStack {
@@ -147,6 +158,12 @@ struct ProfileRow: View {
                 Text(profile.supported ? profile.type.uppercased() : "\(profile.type.uppercased()) · скоро")
                     .font(.caption)
                     .foregroundStyle(profile.supported ? Color.secondary : Color.orange)
+            }
+            Spacer()
+            if let latency {
+                Text(latency < 0 ? "✕" : "\(latency) мс")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(latency < 0 ? Color.red : latency < 300 ? Color.green : Color.orange)
             }
         }
     }
@@ -165,10 +182,6 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 Section("Туннель") {
-                    Picker("Стек", selection: $store.settings.stack) {
-                        Text("gVisor").tag("gvisor")
-                        Text("System").tag("system")
-                    }
                     Toggle("IPv6", isOn: $store.settings.ipv6)
                     Toggle("Локальная сеть напрямую", isOn: $store.settings.bypassLAN)
                     Toggle("Sniffing", isOn: $store.settings.sniff)

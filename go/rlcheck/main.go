@@ -1,0 +1,104 @@
+// Builds a config for every sample link and validates it with RawlineCore (sing-box and Xray
+// checkers). CI copies this into RawlineCore/cmd/rlcheck after scripts/prepare_core_ios.sh.
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"RawlineCore/mobile"
+	"RawlineCore/rlios"
+)
+
+func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+func main() {
+	links := []string{
+		"vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sid=abcd&flow=xtls-rprx-vision#r",
+		"vless://11111111-2222-3333-4444-555555555555@1.2.3.4:8443?type=ws&security=tls&host=cdn.example.com&path=%2Fws%3Fed%3D2048",
+		"vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp&security=reality&sni=www.apple.com&pbk=SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc&sid=ab&mode=packet-up&path=%2Fxh",
+		"vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp&security=tls&sni=x.example.com&mode=auto&path=%2Fxh&extra=%7B%22xmux%22%3A%7B%22maxConcurrency%22%3A%228%22%7D%7D",
+		"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"vm","add":"vm.example.com","port":"443","id":"11111111-2222-3333-4444-555555555555","aid":"0","scy":"auto","net":"grpc","path":"svc","tls":"tls","sni":"sni.example.com"}`)),
+		"trojan://pass@t.example.com:443#t",
+		"ss://" + b64("aes-256-gcm:secret") + "@ss.example.com:8388#ss1",
+		"ss://" + b64("aes-128-gcm:x") + "@h.example:80?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dbing.com",
+		"hysteria2://secret@hy.example.com:20000-30000/?sni=real.example.com&obfs=salamander&obfs-password=xyz&insecure=1",
+		"hysteria://hy.example.com:443?auth=x&upmbps=10&downmbps=50&peer=a.com",
+		"tuic://11111111-2222-3333-4444-555555555555:pw@tu.example.com:443?congestion_control=bbr&alpn=h3&udp_relay_mode=quic",
+		"socks5://u:p@1.2.3.4:1080",
+		"http://user:pw@proxy.example.com:3128",
+		"wireguard://YNXtAzepDqRv9H52osJVDQnznT5AL11eVK3Esi4aaV4=@wg.example.com:51820?publickey=Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON+GwPq7SOV4=&address=10.0.0.2,fd00::2&reserved=1,2,3&mtu=1280",
+		"awg://YNXtAzepDqRv9H52osJVDQnznT5AL11eVK3Esi4aaV4=@1.2.3.4:443?publickey=Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON+GwPq7SOV4=&address=10.8.0.2/32&jc=4&jmin=40&jmax=70&h1=1234",
+		"anytls://pw@a.example.com:443?sni=a.example.com",
+		"ssr://" + b64("1.2.3.4:8388:auth_aes128_md5:aes-256-cfb:tls1.2_ticket_auth:"+b64("pw")+"/?remarks="+b64("r")),
+		"shadowtls://secret@st.example.com:443?version=3&sni=www.bing.com",
+		"juicity://11111111-2222-3333-4444-555555555555:pw@j.example.com:443?sni=j.example.com",
+		"snell://psk1@s.example.com:6333?version=4&obfs=http&obfs-host=bing.com&reuse=1",
+		"mierus://user:pw@m.example.com?protocol=TCP&port=8964&port=9000-9010&multiplexing=MULTIPLEXING_HIGH",
+		"ssh://root:pw@ssh.example.com:2222",
+		"tt://u:p@tt.example.com:443?congestion_control=bbr&custom_sni=cdn.example.com",
+	}
+	failed := 0
+	for _, link := range links {
+		profiles, err := rlios.ParseText(link)
+		if err != nil {
+			fmt.Println("PARSE FAIL", link[:20], err)
+			failed++
+			continue
+		}
+		p := profiles[0]
+		run, err := rlios.BuildConfig(p, rlios.DefaultSettings())
+		if err != nil {
+			fmt.Println("BUILD FAIL", p.Type, err)
+			failed++
+			continue
+		}
+		_ = run.AssignBridgePort(40000)
+		core, _ := json.Marshal(run.Core)
+		if err := mobile.CheckConfig(string(core)); err != nil {
+			fmt.Println("CORE FAIL", p.Type, err)
+			failed++
+			continue
+		}
+		if run.Xray != nil {
+			x, _ := json.Marshal(run.Xray)
+			if err := mobile.CheckXrayConfig(string(x)); err != nil {
+				fmt.Println("XRAY FAIL", p.Type, err)
+				failed++
+				continue
+			}
+		}
+		fmt.Println("ok", p.Type, p.Xray != nil)
+	}
+	// All of them in one probe config, as the app's ping test builds it.
+	var all []rlios.Profile
+	for _, link := range links {
+		if profiles, err := rlios.ParseText(link); err == nil {
+			all = append(all, profiles[0])
+		}
+	}
+	probe, skipped, err := rlios.BuildProbeConfig(all, rlios.DefaultSettings())
+	port := 41000
+	if err == nil {
+		err = probe.AssignProbePorts(func() (int, error) { port++; return port, nil })
+	}
+	if err == nil {
+		core, _ := json.Marshal(probe.Core)
+		err = mobile.CheckConfig(string(core))
+	}
+	if err == nil && probe.Xray != nil {
+		x, _ := json.Marshal(probe.Xray)
+		err = mobile.CheckXrayConfig(string(x))
+	}
+	if err != nil || len(skipped) > 0 {
+		fmt.Println("PROBE FAIL", err, skipped)
+		failed++
+	} else {
+		fmt.Println("ok probe config with", len(all), "profiles")
+	}
+	if failed > 0 {
+		os.Exit(1)
+	}
+}

@@ -6,6 +6,10 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var db = ProfileDatabase.load()
     @Published var settings = VPNSettings.load()
     @Published var message: String?
+    /// Last URL-test result per profile: milliseconds, or -1 for a failure.
+    @Published private(set) var latency: [UUID: Int] = [:]
+    @Published private(set) var testing = false
+    private var testCallback: URLTestCallback?
 
     var selected: StoredProfile? {
         db.profiles.first { $0.id == db.selected } ?? db.profiles.first { $0.supported }
@@ -84,6 +88,35 @@ final class ProfileStore: ObservableObject {
         persist()
     }
 
+    /// Pings every server in the app process (the tunnel's memory stays untouched).
+    func testAll() {
+        guard !testing, !db.profiles.isEmpty else { return }
+        let list = db.profiles
+        latency = [:]
+        testing = true
+        let callback = URLTestCallback(
+            onResult: { [weak self] index, ms in
+                guard let self, list.indices.contains(index) else { return }
+                self.latency[list[index].id] = ms
+            },
+            onDone: { [weak self] in
+                self?.testing = false
+                self?.testCallback = nil
+            })
+        testCallback = callback
+        var error: NSError?
+        let json = "[" + list.map(\.json).joined(separator: ",") + "]"
+        if !RliosURLTest(json, settings.json, "", 5000, callback, &error) {
+            testing = false
+            testCallback = nil
+            message = error?.localizedDescription
+        }
+    }
+
+    func stopTests() {
+        RliosStopURLTests()
+    }
+
     func saveSettings() {
         do { try settings.save() } catch { message = error.localizedDescription }
     }
@@ -91,5 +124,25 @@ final class ProfileStore: ObservableObject {
     private func persist() {
         do { try db.save() } catch { message = error.localizedDescription }
         objectWillChange.send()
+    }
+}
+
+/// rlios.URLTestCallback; Go calls it from its own threads.
+final class URLTestCallback: NSObject, RliosURLTestCallbackProtocol {
+    private let result: @MainActor (Int, Int) -> Void
+    private let done: @MainActor () -> Void
+
+    init(onResult: @escaping @MainActor (Int, Int) -> Void, onDone: @escaping @MainActor () -> Void) {
+        result = onResult
+        done = onDone
+    }
+
+    func onResult(_ index: Int32, latencyMs: Int32, err: String?) {
+        let i = Int(index), ms = Int(latencyMs)
+        Task { @MainActor in result(i, ms) }
+    }
+
+    func onDone() {
+        Task { @MainActor in done() }
     }
 }

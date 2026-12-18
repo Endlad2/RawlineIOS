@@ -196,3 +196,37 @@ func TestParseLinksJSON(t *testing.T) {
 		t.Fatalf("%s %v", out, err)
 	}
 }
+
+func TestMoreCoreLinks(t *testing.T) {
+	ssr := "ssr://" + base64.RawURLEncoding.EncodeToString([]byte("1.2.3.4:8388:auth_aes128_md5:aes-256-cfb:tls1.2_ticket_auth:"+
+		base64.RawURLEncoding.EncodeToString([]byte("pw"))+"/?remarks="+base64.RawURLEncoding.EncodeToString([]byte("SSR one"))+
+		"&protoparam="+base64.RawURLEncoding.EncodeToString([]byte("1:abc"))))
+	p := mustParse(t, ssr)
+	if p.Name != "SSR one" || p.Outbound["protocol"] != "auth_aes128_md5" || p.Outbound["password"] != "pw" || p.Outbound["protocol_param"] != "1:abc" {
+		t.Fatalf("ssr %+v", p)
+	}
+	p = mustParse(t, "shadowtls://secret@st.example.com:443?version=3&sni=www.bing.com#st")
+	if p.Outbound["version"] != 3 || p.Outbound["password"] != "secret" || get(p.Outbound, "tls", "server_name") != "www.bing.com" {
+		t.Fatalf("shadowtls %v", p.Outbound)
+	}
+	p = mustParse(t, "juicity://uuid:pw@j.example.com:443?congestion_control=bbr&sni=j.example.com")
+	if p.Outbound["uuid"] != "uuid" || p.Outbound["password"] != "pw" {
+		t.Fatalf("juicity %v", p.Outbound)
+	}
+	p = mustParse(t, "snell://psk1@s.example.com:6333?version=4&obfs=http&obfs-host=bing.com&reuse=1")
+	if p.Outbound["psk"] != "psk1" || p.Outbound["obfs_mode"] != "http" || p.Outbound["reuse"] != true {
+		t.Fatalf("snell %v", p.Outbound)
+	}
+	p = mustParse(t, "mierus://user:pw@m.example.com?protocol=TCP&port=8964&port=9000-9010&multiplexing=MULTIPLEXING_HIGH")
+	if p.Outbound["server_port"] != 8964 || p.Outbound["transport"] != "TCP" || p.Outbound["server_ports"].([]string)[0] != "9000-9010" {
+		t.Fatalf("mieru %v", p.Outbound)
+	}
+	p = mustParse(t, "ssh://root:pw@ssh.example.com:2222?host_key=ssh-ed25519%20AAAA#ssh")
+	if p.Outbound["user"] != "root" || p.Outbound["server_port"] != 2222 || p.Outbound["host_key"].([]string)[0] != "ssh-ed25519 AAAA" {
+		t.Fatalf("ssh %v", p.Outbound)
+	}
+	p = mustParse(t, "tt://u:p@tt.example.com:443?congestion_control=bbr&custom_sni=cdn.example.com")
+	if p.Outbound["quic"] != true || p.Outbound["custom_sni"] != "cdn.example.com" {
+		t.Fatalf("trusttunnel %v", p.Outbound)
+	}
+}

@@ -27,11 +27,7 @@
    процесса расширения. Go-транспорты линкуются в **тот же** gomobile-фреймворк (в процессе может быть только
    один Go runtime — два xcframework'а от gomobile конфликтуют символами `runtime.*`). Rust-транспорты
    (SlipStream, CSQTT rust-client/CSQTTR, AIVPN) — `staticlib` с C ABI, вызываются из Go через cgo или из Swift.
-2. **Память расширения ~50 МБ** (jetsam убивает процесс без предупреждения). Меры: `debug.SetMemoryLimit(30 МБ)`
-   и `GOGC=50` в `rlios.NewTunnel`, тег `with_low_memory`, один стек (gVisor или system, не mixed), Xray
-   стартует лениво только когда нужен, нативные транспорты — по одному на профиль, без пулов воркеров из
-   десятков горутин с большими буферами. Тяжёлое (проверка конфига, тесты пинга до подключения, импорт,
-   деплой по SSH) делает приложение, а не расширение.
+2. **Память расширения ~50 МБ** (jetsam убивает процесс без предупреждения) — см. §2.1.
 3. **Нет per-app VPN** для обычного приложения (только MDM). Раздельное туннелирование — по доменам/IP/rule-set,
    а не по пакетам приложений (`TunApplicationPolicy.kt`, `AppManagerActivity.kt` не переносятся).
 4. **Нет `protect(fd)`.** Сокеты расширения и так не попадают в собственный туннель; `UsePlatformAutoDetectInterfaceControl`
@@ -46,6 +42,32 @@
 7. **Wi‑Fi SSID** — только с entitlement Access WiFi Information + разрешением геолокации.
 8. **Сборка только на macOS** — CI `macos-15`; Windows-машина разработчика собирает лишь Go-часть.
 
+### 2.1 Память: как не «отваливаться» на тяжёлых транспортах (xhttp и т.п.)
+
+Сделано (этап 2a):
+- **OOM-killer sing-box в режиме Network Extension.** На iOS `UnderNetworkExtension()` = true
+  (`go/patches/patch_core_ios.py`), в каждом конфиге есть сервис `oom-killer`. sing-box подписан на
+  `DISPATCH_MEMORYPRESSURE` и считает бюджет 50 МБ: под давлением закрывает соединения (и через мост — потоки
+  Xray), туннель остаётся жив. Так же работает официальный sing-box для iOS.
+- **Свой TCP/IP-стек sing-tun (sing-box 1.15)** вместо gVisor: по документации sing-box легче по памяти и CPU;
+  `with_gvisor` в iOS-сборку не входит.
+- **MTU 4064 по умолчанию** (выбор sing-box для NE): выше utun резко медленнее, а большие пакеты — большие буферы.
+- **Xray только где без него нельзя** (xhttp, mKCP, XDRIVE, VLESS Encryption, finalmask, REALITY с ML-DSA). Обычный
+  REALITY/ws/grpc идёт через sing-box. Xray запускается **лениво** (гейт RawlineCore): живёт, пока есть
+  соединения, и выгружается через 5 мин простоя.
+- **Политика Xray для iOS:** буфер 4 КБ на соединение (`policy.levels.0.bufferSize`), `connIdle` 120 с,
+  `uplinkOnly/downlinkOnly` 1 с — мёртвые потоки быстро освобождают буферы; без access-лога; без geo-таблиц
+  (маршрут AsIs только по входящему тегу).
+- **Go runtime:** `debug.SetMemoryLimit(30 МБ)` и `GOGC=50` в `rlios.NewTunnel`, `FreeOSMemory` при sleep,
+  тег `with_low_memory`.
+- **Всё тяжёлое — в приложении:** проверка конфига, тест пинга (своя временная конфигурация в процессе
+  приложения), импорт, позже деплой по SSH.
+- **Видно на экране:** главная вкладка показывает footprint расширения против лимита 50 МБ (каждые 3 с).
+
+Проверить на устройстве (этап 2b): пиковый footprint при загрузке через xhttp (packet-up / stream-up), при
+десятках параллельных соединений и при Hysteria2/TUIC; при необходимости — ограничить `xmux.maxConcurrency`
+и число одновременных соединений.
+
 ## 3. Матрица протоколов
 
 ### 3.1 Ядро sing-box / Xray (в `core`, без процессов)
@@ -53,28 +75,28 @@
 | Протокол | Android | iOS: план | Статус |
 |---|---|---|---|
 | VLESS (TLS, REALITY, Vision; tcp/ws/grpc/h2/httpupgrade) | `outbound/types/Vless.kt` | `links.go` → sing-box `vless` | 🟡 |
-| VLESS xhttp/splithttp (Xray) | `XrayVless.kt`, `bg/CoreRuntime.kt` (Xray in-process) | `StartOptions.XrayConfig` + socks-мост; Xray уже слинкован | ⏳ этап 2 |
+| VLESS через Xray: xhttp, mKCP, VLESS Encryption, finalmask, REALITY+ML-DSA; Xray JSON | `XrayVless.kt`, `bg/CoreRuntime.kt` | `go/rlios/xray.go`: Xray in-process за SOCKS-мостом, ленивый старт, малые буферы | 🟡 |
 | VMess | `Vmess.kt` | `links.go` (v2rayN base64 и URI) | 🟡 |
 | Trojan | `Trojan.kt` | `links.go` | 🟡 |
 | Shadowsocks (+obfs-local, v2ray-plugin, 2022) | `Shadowsocks.kt` | `links.go` | 🟡 (плагины — проверить: на Android это тоже in-core) |
-| ShadowsocksR | `ShadowsocksR.kt` | ядро (`internal/ssr`), нужен парсер `ssr://` | ⏳ этап 2 |
+| ShadowsocksR | `ShadowsocksR.kt` | `links_more.go` | 🟡 |
 | SOCKS 4/4a/5, HTTP(S) | `Socks.kt`, `Http.kt` | `links.go` | 🟡 |
-| SSH | `Ssh.kt` | ядро `ssh`, парсер | ⏳ этап 2 |
+| SSH | `Ssh.kt` | `links_more.go` | 🟡 |
 | Hysteria / Hysteria2 (port hopping, salamander) | `Hysteria.kt` | `links.go` | 🟡 |
 | TUIC v5 | `Tuic.kt` | `links.go` | 🟡 |
 | AnyTLS | `AnyTls.kt` | `links.go` | 🟡 |
-| ShadowTLS | `ShadowTls.kt` | ядро, парсер/редактор | ⏳ этап 2 |
+| ShadowTLS | `ShadowTls.kt` | `links_more.go` | 🟡 |
 | NaïveProxy | `Naive.kt` (cronet-go) | нужна iOS-сборка cronet (`with_naive_outbound`); сейчас тег выключен | ⏳ этап 4 |
-| Mieru, Snell, Juicity | `Mieru.kt`, `Snell.kt`, `Juicity.kt` | ядро (форк sing-box / `internal/juicity`), парсеры | ⏳ этап 2 |
+| Mieru, Snell, Juicity | `Mieru.kt`, `Snell.kt`, `Juicity.kt` | `links_more.go` | 🟡 |
 | MASQUE | `Masque.kt` | ядро `masque`, парсер | ⏳ этап 2 |
-| TrustTunnel | `TrustTunnel.kt` + `scripts/patch_mobile_trusttunnel.py` | ядро + перенос патча в iOS-сборку | ⏳ этап 2 |
+| TrustTunnel | `TrustTunnel.kt` + `scripts/patch_mobile_trusttunnel.py` | патч применяется; `tt://user:pass@host` разбирается, deep link `tt://?…` — этап 2b | 🟡 |
 | WireGuard | `WireGuard.kt` | endpoint `wireguard` | 🟡 |
 | AmneziaWG (jc/jmin/jmax/s1–s4/h1–h4/i1–i5) | `WireGuard.kt` | блок `amnezia_wg` форка | 🟡 |
-| WG-обфускация: wg-obfuscator, Phobos, wgobfs | `scripts/patch_mobile_obfs.py`, `core-patches/obfs` | перенести патч в `prepare_core_ios.sh` | ⏳ этап 2 |
+| WG-обфускация: wg-obfuscator, Phobos, wgobfs | `scripts/patch_mobile_obfs.py`, `core-patches/obfs` | патч применяется в iOS-сборке; ссылки `phobos://` и редактор — этап 2b | ⏳ этап 2b |
 | OpenVPN | `OpenVpn.kt` | ядро `with_openvpn` (включён) + парсер .ovpn | ⏳ этап 2 (собирается) |
 | OpenConnect | `OpenConnect.kt`, `ui/OpenConnectAuthDialog.kt` | ядро `with_openconnect` (включён) + диалог аутентификации | ⏳ этап 2 |
-| IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | тот же патч; альтернатива — системный `NEVPNProtocolIKEv2` (без цепочек) | ⏳ этап 2 |
-| WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | `mobile.WarpRegister` уже в ядре + патч | ⏳ этап 2 |
+| IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | патч применяется; нужен редактор профиля | ⏳ этап 2b |
+| WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | патч применяется, `mobile.WarpRegister` в фреймворке; нужен экран | ⏳ этап 2b |
 | DNSTT / VayDNS (in-core режим) | `Dnstt.kt` | ядро `dnstt` (есть в форке) | ⏳ этап 2 |
 | MasterDNS (in-core режим) | `MasterDns.kt` | ядро `masterdns` | ⏳ этап 2 |
 | Custom outbound / полный конфиг sing-box и Xray | `Custom.kt`, `ui/json` | импорт JSON уже есть (`parseJSON`), полный конфиг — этап 2 | 🟡 |
@@ -124,7 +146,8 @@
 | Deep link `rawline://import?url=` | — | `onOpenURL` | 🟡 |
 | Подписки: base64/строки | `group/SubscriptionFetch.kt` | `ProfileStore.update` + `ParseLinks` | 🟡 |
 | Подписки: метаданные, фильтры, шифрование, маршруты провайдера, расписание | `group/Subscription*.kt`, `ProviderRoute*.kt` | перенос в Go + `BGAppRefreshTask` | ⏳ этап 2–5 |
-| Пинг / URL-тест / IP-тест / скорость / тесты сервисов | `bg/test/*`, `core/mobile/test.go`, `servicetest.go` | API ядра уже в фреймворке; вызов из приложения (до подключения) и через провайдер (при подключении) | ⏳ этап 2 |
+| Пинг (URL-тест) всех серверов | `bg/test/UrlTestRunner.kt`, `core/mobile/test.go` | `RliosURLTest`: одна проб-конфигурация в процессе приложения, кнопка «Пинг» | 🟡 |
+| IP-тест / скорость / тесты сервисов | `bg/test/*`, `servicetest.go` | API ядра в фреймворке, нужен UI | ⏳ этап 2b |
 | Маршрутизация, rule-set, geo | `route/*`, `ui/route`, `MobileRoutingFragment.kt`, `ProviderRouting*` | config builder: rule-set (remote), geo-assets в `basePath` | ⏳ этап 2 (есть bypass LAN, домены/CIDR напрямую) |
 | DNS-настройки | `ui/settings`, `DnsServerSuggestions.kt` | `SettingsView` | 🟡 |
 | Статистика, соединения, графики | `bg/LiveStats.kt`, `ui/CurrentConnectionsFragment.kt`, `LiveGraphsFragment.kt` | `handleAppMessage` + `mobile.Instance` API | ⏳ этап 2 |
@@ -143,7 +166,7 @@
 
 | Что | Размер |
 |---|---|
-| `RawlineCore.xcframework`, срез ios-arm64 (статическая библиотека) | 93 МБ |
+| `RawlineCore.xcframework`, срез ios-arm64 (статическая библиотека, этап 1, с gVisor) | 93 МБ |
 | `RawlineTunnel.appex` после линковки (Release, `-s -w`) | 75 МБ на диске |
 | `Rawline-unsigned.ipa` (приложение + расширение) | 50 МБ |
 
@@ -157,7 +180,9 @@
 1. **Каркас (этот коммит).** Репозиторий, XcodeGen-проект, приложение + Network Extension, gomobile
    `RawlineCore.xcframework` из `core/mobile` + `go/rlios`, CI на macOS (unsigned IPA), разбор основных ссылок,
    подписок и sing-box JSON, сборка конфига, запуск ядра в расширении.
-2. **Ядро полностью.** Все in-core протоколы (§3.1): парсеры и редакторы профилей, Xray (xhttp), патчи
+2. **Ядро полностью.** Сделано в 2a: патчи RawlineMobile в iOS-сборке, меры по памяти (§2.1), Xray/xhttp,
+   SSR/SSH/ShadowTLS/Mieru/Snell/Juicity/TrustTunnel, тест пинга, проверка всех конфигов валидатором ядра в CI
+   (`go/rlcheck`). Осталось (2b): Все in-core протоколы (§3.1): парсеры и редакторы профилей, Xray (xhttp), патчи
    RawlineMobile (`patch_mobile_obfs/trusttunnel/socks/warp.py`) в iOS-сборке, цепочки, автоселектор,
    маршрутизация с rule-set, тесты пинга/скорости, статистика через provider messages, QR-сканер, Clash.
    Первый запуск на устройстве, замер памяти расширения.

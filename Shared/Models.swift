@@ -61,7 +61,6 @@ struct VPNSettings: Codable, Equatable {
     var logLevel = "info"
     var remoteDNS = "https://1.1.1.1/dns-query"
     var directDNS = "local"
-    var stack = "gvisor"
     /// 0 = automatic: sing-box uses 4064 in a Network Extension.
     var mtu = 0
     var ipv6 = true
@@ -72,7 +71,7 @@ struct VPNSettings: Codable, Equatable {
     var directCIDRs: [String] = []
 
     enum CodingKeys: String, CodingKey {
-        case logLevel = "log_level", remoteDNS = "remote_dns", directDNS = "direct_dns", stack, mtu, ipv6
+        case logLevel = "log_level", remoteDNS = "remote_dns", directDNS = "direct_dns", mtu, ipv6
         case bypassLAN = "bypass_lan", sniff, strictRoute = "strict_route"
         case directDomains = "direct_domains", directCIDRs = "direct_cidrs"
     }
@@ -85,7 +84,6 @@ struct VPNSettings: Codable, Equatable {
         logLevel = try c.decodeIfPresent(String.self, forKey: .logLevel) ?? d.logLevel
         remoteDNS = try c.decodeIfPresent(String.self, forKey: .remoteDNS) ?? d.remoteDNS
         directDNS = try c.decodeIfPresent(String.self, forKey: .directDNS) ?? d.directDNS
-        stack = try c.decodeIfPresent(String.self, forKey: .stack) ?? d.stack
         mtu = try c.decodeIfPresent(Int.self, forKey: .mtu) ?? d.mtu
         ipv6 = try c.decodeIfPresent(Bool.self, forKey: .ipv6) ?? d.ipv6
         bypassLAN = try c.decodeIfPresent(Bool.self, forKey: .bypassLAN) ?? d.bypassLAN

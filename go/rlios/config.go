@@ -11,11 +11,9 @@ import (
 
 // Settings are the app's VPN settings (Settings screen), stored as JSON in the app group.
 type Settings struct {
-	LogLevel  string `json:"log_level,omitempty"`
-	RemoteDNS string `json:"remote_dns,omitempty"`
-	DirectDNS string `json:"direct_dns,omitempty"`
-	// gvisor (default) or system. "mixed" is avoided: two stacks cost memory in the extension.
-	Stack       string `json:"stack,omitempty"`
+	LogLevel    string `json:"log_level,omitempty"`
+	RemoteDNS   string `json:"remote_dns,omitempty"`
+	DirectDNS   string `json:"direct_dns,omitempty"`
 	MTU         int    `json:"mtu,omitempty"`
 	IPv6        bool   `json:"ipv6"`
 	BypassLAN   bool   `json:"bypass_lan"`
@@ -32,7 +30,6 @@ func DefaultSettings() Settings {
 		LogLevel:  "info",
 		RemoteDNS: "https://1.1.1.1/dns-query",
 		DirectDNS: "local",
-		Stack:     "gvisor",
 		// 0: sing-box picks 4064 inside a Network Extension (utun slows down sharply above it).
 		MTU:       0,
 		IPv6:      true,
@@ -117,9 +114,6 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	if settings.RemoteDNS == "" {
 		settings.RemoteDNS = d.RemoteDNS
 	}
-	if settings.Stack == "" {
-		settings.Stack = d.Stack
-	}
 
 	var run RunConfig
 	proxy := map[string]any{}
@@ -181,7 +175,8 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		"address":      address,
 		"auto_route":   true,
 		"strict_route": settings.StrictRoute,
-		"stack":        settings.Stack,
+		// No "stack": sing-box 1.15 uses sing-tun's own TCP/IP stack, lighter than gVisor; gVisor is
+		// not even linked into the iOS build (scripts/build_core_ios.sh).
 	}
 	if settings.MTU > 0 {
 		tun["mtu"] = settings.MTU
@@ -223,4 +218,106 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// ProbeTag is the outbound tag of profiles[i] in a probe config.
+func ProbeTag(i int) string { return "probe-" + strconv.Itoa(i) }
+
+// BuildProbeConfig puts many profiles into one config for URL tests in the app (never in the
+// extension, whose memory is reserved for the tunnel): no inbounds, each profile tagged ProbeTag(i),
+// Xray profiles behind their own bridges in one shared Xray config. Profiles that cannot run are
+// returned in skipped (index -> reason). Bridge ports are 0 until AssignProbePorts.
+func BuildProbeConfig(profiles []Profile, settings Settings) (RunConfig, map[int]string, error) {
+	skipped := map[int]string{}
+	var outbounds, endpoints, xrayInbounds, xrayOutbounds, xrayRules []any
+	for i, p := range profiles {
+		tag := ProbeTag(i)
+		switch {
+		case !p.Supported || (p.Outbound == nil && p.Xray == nil):
+			skipped[i] = firstNonEmpty(p.Note, "not supported on iOS yet")
+		case p.Xray != nil:
+			auth := randomAuth()
+			out := map[string]any{}
+			for k, v := range p.Xray {
+				out[k] = v
+			}
+			out["tag"] = tag
+			xrayOutbounds = append(xrayOutbounds, out)
+			inTag := tag + "-in"
+			xrayInbounds = append(xrayInbounds, map[string]any{
+				"tag": inTag, "listen": "127.0.0.1", "port": 0, "protocol": "socks",
+				"settings": map[string]any{"auth": "password", "udp": true, "ip": "127.0.0.1",
+					"accounts": []any{map[string]any{"user": auth, "pass": auth}}},
+			})
+			xrayRules = append(xrayRules, map[string]any{"type": "field", "inboundTag": []any{inTag}, "outboundTag": tag})
+			outbounds = append(outbounds, map[string]any{"type": "socks", "tag": tag, "server": "127.0.0.1",
+				"server_port": 0, "version": "5", "username": auth, "password": auth})
+		default:
+			out := map[string]any{}
+			for k, v := range p.Outbound {
+				out[k] = v
+			}
+			out["tag"] = tag
+			if p.Endpoint {
+				endpoints = append(endpoints, out)
+			} else {
+				outbounds = append(outbounds, out)
+			}
+		}
+	}
+	if len(outbounds)+len(endpoints) == 0 {
+		return RunConfig{}, skipped, errors.New("nothing to test")
+	}
+	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": tagDirect})
+	strategy := "prefer_ipv4"
+	if !settings.IPv6 {
+		strategy = "ipv4_only"
+	}
+	core := map[string]any{
+		"log":       map[string]any{"level": "warn"},
+		"dns":       map[string]any{"servers": []any{map[string]any{"type": "local", "tag": tagDNSDirect}}, "strategy": strategy},
+		"outbounds": outbounds,
+		"route":     map[string]any{"final": tagDirect, "default_domain_resolver": tagDNSDirect},
+	}
+	if len(endpoints) > 0 {
+		core["endpoints"] = endpoints
+	}
+	run := RunConfig{Core: core}
+	if len(xrayOutbounds) > 0 {
+		run.Xray = map[string]any{
+			"log":       map[string]any{"loglevel": "warning", "access": "none"},
+			"inbounds":  xrayInbounds,
+			"outbounds": xrayOutbounds,
+			"routing":   map[string]any{"domainStrategy": "AsIs", "rules": xrayRules},
+		}
+		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
+	}
+	return run, skipped, nil
+}
+
+// AssignProbePorts gives every probe bridge its loopback port (ports[k] for the k-th Xray profile).
+func (r *RunConfig) AssignProbePorts(next func() (int, error)) error {
+	if r.Xray == nil {
+		return nil
+	}
+	byAuth := map[string]int{}
+	for _, in := range r.Xray["inbounds"].([]any) {
+		m := in.(map[string]any)
+		port, err := next()
+		if err != nil {
+			return err
+		}
+		m["port"] = port
+		accounts := m["settings"].(map[string]any)["accounts"].([]any)
+		byAuth[accounts[0].(map[string]any)["user"].(string)] = port
+	}
+	for _, o := range r.Core["outbounds"].([]any) {
+		m := o.(map[string]any)
+		if user, ok := m["username"].(string); ok && m["type"] == "socks" {
+			if port, ok := byAuth[user]; ok {
+				m["server_port"] = port
+			}
+		}
+	}
+	return nil
 }
