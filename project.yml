@@ -32,6 +32,7 @@ targets:
       - sdk: libresolv.tbd
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
+      - sdk: UIKit.framework
     info:
       path: App/Info.plist
       properties:
@@ -72,6 +73,7 @@ targets:
       - sdk: libresolv.tbd
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
+      - sdk: UIKit.framework
     info:
       path: Tunnel/Info.plist
       properties:
