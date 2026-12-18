@@ -10,6 +10,9 @@ final class ProfileStore: ObservableObject {
     @Published private(set) var latency: [UUID: Int] = [:]
     @Published private(set) var testing = false
     private var testCallback: URLTestCallback?
+    /// Exit IP and country per profile ("203.0.113.5 · DE"), or the error.
+    @Published private(set) var exitInfo: [UUID: String] = [:]
+    private var ipCallbacks: [UUID: IPTestCallback] = [:]
 
     var selected: StoredProfile? {
         db.profiles.first { $0.id == db.selected } ?? db.profiles.first { $0.supported }
@@ -46,6 +49,46 @@ final class ProfileStore: ObservableObject {
         if db.selected == nil { db.selected = added.first(where: \.supported)?.id }
         persist()
         message = String(localized: "Добавлено профилей: \(added.count)")
+    }
+
+    /// Saves the editor's result: a new profile (`replacing` nil) or an edited one, which keeps its id
+    /// and drops out of its subscription so the next update does not overwrite it.
+    func saveEdited(profileJSON: String, replacing old: StoredProfile?) throws {
+        var error: NSError?
+        let config = RliosBuildConfigJSON(profileJSON, settings.json, &error)
+        if let error { throw error }
+        if !RliosCheckRunConfig(config, &error), let error { throw error }
+        guard var profile = StoredProfile.fromParserOutput("[" + profileJSON + "]", group: nil).first else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        if let old, let i = db.profiles.firstIndex(where: { $0.id == old.id }) {
+            profile.id = old.id
+            db.profiles[i] = profile
+        } else {
+            db.profiles.append(profile)
+            if db.selected == nil { db.selected = profile.id }
+        }
+        persist()
+    }
+
+    @Published private(set) var registeringWarp = false
+
+    /// Registers a free Cloudflare WARP device ("wireguard" or "masque") and adds it as a profile.
+    func addWarp(mode: String) async {
+        registeringWarp = true
+        defer { registeringWarp = false }
+        let result: Result<String, Error> = await Task.detached {
+            var error: NSError?
+            let json = RliosRegisterWarp(mode, &error)
+            if let error { return .failure(error) }
+            return .success(json)
+        }.value
+        do {
+            try saveEdited(profileJSON: try result.get(), replacing: nil)
+            message = String(localized: "WARP добавлен")
+        } catch {
+            message = "WARP: \(error.localizedDescription)"
+        }
     }
 
     func addSubscription(url: String) async {
@@ -113,6 +156,46 @@ final class ProfileStore: ObservableObject {
         }
     }
 
+    /// Exit IP and country of one server, measured in the app process.
+    func ipTest(_ profile: StoredProfile) {
+        guard ipCallbacks[profile.id] == nil else { return }
+        exitInfo[profile.id] = "…"
+        let id = profile.id
+        let callback = IPTestCallback(
+            onResult: { [weak self] ip, country, err in
+                guard let self else { return }
+                if !err.isEmpty {
+                    self.exitInfo[id] = "✕ \(err)"
+                } else {
+                    self.exitInfo[id] = [ip, Self.flag(country)].filter { !$0.isEmpty }.joined(separator: " · ")
+                }
+            },
+            onDone: { [weak self] in
+                self?.ipCallbacks[id] = nil
+                if self?.exitInfo[id] == "…" { self?.exitInfo[id] = nil }
+            })
+        ipCallbacks[id] = callback
+        var error: NSError?
+        if !RliosIPTest("[" + profile.json + "]", settings.json, callback, &error) {
+            ipCallbacks[id] = nil
+            exitInfo[id] = error.map { "✕ \($0.localizedDescription)" }
+        }
+    }
+
+    private static func flag(_ country: String) -> String {
+        let code = country.uppercased()
+        guard code.count == 2 else { return code }
+        let flag = code.unicodeScalars.compactMap { UnicodeScalar(127_397 + $0.value) }.map(String.init).joined()
+        return "\(flag) \(code)"
+    }
+
+    /// Subscriptions older than `maxAge` are refreshed when the app comes to the foreground.
+    func autoUpdateSubscriptions(maxAge: TimeInterval = 12 * 3600) async {
+        for sub in db.subscriptions where (sub.updated.map { Date().timeIntervalSince($0) > maxAge } ?? true) {
+            await update(sub)
+        }
+    }
+
     func stopTests() {
         RliosStopURLTests()
     }
@@ -140,6 +223,26 @@ final class URLTestCallback: NSObject, RliosURLTestCallbackProtocol {
     func onResult(_ index: Int32, latencyMs: Int32, err: String?) {
         let i = Int(index), ms = Int(latencyMs)
         Task { @MainActor in result(i, ms) }
+    }
+
+    func onDone() {
+        Task { @MainActor in done() }
+    }
+}
+
+/// rlios.IPTestCallback for one profile.
+final class IPTestCallback: NSObject, RliosIPTestCallbackProtocol {
+    private let result: @MainActor (String, String, String) -> Void
+    private let done: @MainActor () -> Void
+
+    init(onResult: @escaping @MainActor (String, String, String) -> Void, onDone: @escaping @MainActor () -> Void) {
+        result = onResult
+        done = onDone
+    }
+
+    func onResult(_ index: Int32, ip: String?, countryCode: String?, err: String?) {
+        let values = (ip ?? "", countryCode ?? "", err ?? "")
+        Task { @MainActor in result(values.0, values.1, values.2) }
     }
 
     func onDone() {

@@ -4,6 +4,7 @@ import SwiftUI
 struct RawlineApp: App {
     @StateObject private var store = ProfileStore()
     @StateObject private var vpn = VPNController()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -19,6 +20,9 @@ struct RawlineApp: App {
             }
             .environmentObject(store)
             .environmentObject(vpn)
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { Task { await store.autoUpdateSubscriptions() } }
+            }
             .onOpenURL { url in
                 // rawline://import?url=<subscription> or a share link opened with the app.
                 Task { await store.importText(ImportLink.payload(from: url)) }

@@ -88,17 +88,17 @@
 | ShadowTLS | `ShadowTls.kt` | `links_more.go` | 🟡 |
 | NaïveProxy | `Naive.kt` (cronet-go) | нужна iOS-сборка cronet (`with_naive_outbound`); сейчас тег выключен | ⏳ этап 4 |
 | Mieru, Snell, Juicity | `Mieru.kt`, `Snell.kt`, `Juicity.kt` | `links_more.go` | 🟡 |
-| MASQUE | `Masque.kt` | ядро `masque`, парсер | ⏳ этап 2 |
+| MASQUE | `Masque.kt` | `masque://` → эндпоинт WARP MASQUE (`links_dns.go`) | 🟡 |
 | TrustTunnel | `TrustTunnel.kt` + `scripts/patch_mobile_trusttunnel.py` | патч применяется; `tt://user:pass@host` разбирается, deep link `tt://?…` — этап 2b | 🟡 |
 | WireGuard | `WireGuard.kt` | endpoint `wireguard` | 🟡 |
 | AmneziaWG (jc/jmin/jmax/s1–s4/h1–h4/i1–i5) | `WireGuard.kt` | блок `amnezia_wg` форка | 🟡 |
 | WG-обфускация: wg-obfuscator, Phobos, wgobfs | `scripts/patch_mobile_obfs.py`, `core-patches/obfs` | патч применяется в iOS-сборке; ссылки `phobos://` и редактор — этап 2b | ⏳ этап 2b |
 | OpenVPN | `OpenVpn.kt` | ядро `with_openvpn` (включён) + парсер .ovpn | ⏳ этап 2 (собирается) |
 | OpenConnect | `OpenConnect.kt`, `ui/OpenConnectAuthDialog.kt` | ядро `with_openconnect` (включён) + диалог аутентификации | ⏳ этап 2 |
-| IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | патч применяется; нужен редактор профиля | ⏳ этап 2b |
-| WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | патч применяется, `mobile.WarpRegister` в фреймворке; нужен экран | ⏳ этап 2b |
-| DNSTT / VayDNS (in-core режим) | `Dnstt.kt` | ядро `dnstt` (есть в форке) | ⏳ этап 2 |
-| MasterDNS (in-core режим) | `MasterDns.kt` | ядро `masterdns` | ⏳ этап 2 |
+| IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | патч применяется; задаётся JSON-редактором, удобная форма — этап 3 | 🟡 |
+| WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | «+» → Cloudflare WARP: WireGuard или MASQUE (`RliosRegisterWarp`, `warp.go`); AmneziaWG-режим и WARP как цепочка — этап 3 | 🟡 |
+| DNSTT / VayDNS (in-core режим) | `Dnstt.kt` | `dnst://` обе формы, бэкенды socks/ssh/shadowsocks/custom, резолверы udp/tcp/tls/https/system; диапазоны адресов и `slipnet://` — этап 3 | 🟡 |
+| MasterDNS (in-core режим) | `MasterDns.kt` | `dnst://…/masterdns/…`; `masterdns://`/`stormdns://` (TOML, yptun) — этап 3 | 🟡 |
 | Custom outbound / полный конфиг sing-box и Xray | `Custom.kt`, `ui/json` | импорт JSON уже есть (`parseJSON`), полный конфиг — этап 2 | 🟡 |
 | Цепочки (chain / detour) | `Chain.kt` | `detour` в config builder | ⏳ этап 2 |
 | Автоселектор (urltest/свой) | `AutoSelector.kt`, `bg/autoselector/*`, `core/mobile/autoselector.go` | API уже в ядре; UI + группа в конфиге | ⏳ этап 2 |
@@ -145,9 +145,12 @@
 | Импорт: файл, Clash YAML | `outbound/import/ClashYaml.kt` | `fileImporter` + парсер Clash в Go | ⏳ этап 2 |
 | Deep link `rawline://import?url=` | — | `onOpenURL` | 🟡 |
 | Подписки: base64/строки | `group/SubscriptionFetch.kt` | `ProfileStore.update` + `ParseLinks` | 🟡 |
-| Подписки: метаданные, фильтры, шифрование, маршруты провайдера, расписание | `group/Subscription*.kt`, `ProviderRoute*.kt` | перенос в Go + `BGAppRefreshTask` | ⏳ этап 2–5 |
+| Подписки: автообновление | `group/SubscriptionUpdater.kt` | при открытии приложения, если старше 12 ч | 🟡 |
+| Подписки: метаданные, фильтры, шифрование, маршруты провайдера, фоновое расписание | `group/Subscription*.kt`, `ProviderRoute*.kt` | перенос в Go + `BGAppRefreshTask` | ⏳ этап 3–5 |
 | Пинг (URL-тест) всех серверов | `bg/test/UrlTestRunner.kt`, `core/mobile/test.go` | `RliosURLTest`: одна проб-конфигурация в процессе приложения, кнопка «Пинг» | 🟡 |
-| IP-тест / скорость / тесты сервисов | `bg/test/*`, `servicetest.go` | API ядра в фреймворке, нужен UI | ⏳ этап 2b |
+| Редактор профиля (JSON outbound sing-box/Xray), ручное добавление | `ui/profile/*` | `ProfileEditorView`, проверка ядром перед сохранением; формы по типам — этап 3 | 🟡 |
+| IP-тест (выходной IP, страна) | `bg/test/IpTestRunner.kt` | `RliosIPTest`, меню сервера «Узнать IP и страну» | 🟡 |
+| Тест скорости / тесты сервисов | `bg/test/*`, `servicetest.go` | API ядра в фреймворке, нужен UI | ⏳ этап 3 |
 | Маршрутизация, rule-set, geo | `route/*`, `ui/route`, `MobileRoutingFragment.kt`, `ProviderRouting*` | config builder: rule-set (remote), geo-assets в `basePath` | ⏳ этап 2 (есть bypass LAN, домены/CIDR напрямую) |
 | DNS-настройки | `ui/settings`, `DnsServerSuggestions.kt` | `SettingsView` | 🟡 |
 | Статистика, соединения, графики | `bg/LiveStats.kt`, `ui/CurrentConnectionsFragment.kt`, `LiveGraphsFragment.kt` | `handleAppMessage` + `mobile.Instance` API | ⏳ этап 2 |
@@ -182,10 +185,11 @@
    подписок и sing-box JSON, сборка конфига, запуск ядра в расширении.
 2. **Ядро полностью.** Сделано в 2a: патчи RawlineMobile в iOS-сборке, меры по памяти (§2.1), Xray/xhttp,
    SSR/SSH/ShadowTLS/Mieru/Snell/Juicity/TrustTunnel, тест пинга, проверка всех конфигов валидатором ядра в CI
-   (`go/rlcheck`). Осталось (2b): Все in-core протоколы (§3.1): парсеры и редакторы профилей, Xray (xhttp), патчи
-   RawlineMobile (`patch_mobile_obfs/trusttunnel/socks/warp.py`) в iOS-сборке, цепочки, автоселектор,
-   маршрутизация с rule-set, тесты пинга/скорости, статистика через provider messages, QR-сканер, Clash.
-   Первый запуск на устройстве, замер памяти расширения.
+   (`go/rlcheck`). Сделано в 2b: `dnst://` (dnstt, VayDNS, MasterDNS), `masque://`, регистрация WARP,
+   JSON-редактор профиля, IP-тест, автообновление подписок; CI проверяет 28 типов ссылок. Осталось (этап 3):
+   формы редактора по типам, цепочки, автоселектор, маршрутизация с rule-set, тест скорости, статистика через
+   provider messages, QR-сканер, Clash/YAML, `masterdns://`/`stormdns://`/`slipnet://`, OpenVPN/OpenConnect-
+   конфиги. Первый запуск на устройстве, замер памяти расширения.
 3. **VK-транспорты (Go).** qWDTT → MRTT → WDTT Plus → CSQTT (Go) → FreeTurn → SSTP: каждый — пакет с
    `RegisterCarrier`, вход VK/MAX, капча, TURN-аккаунты. Замер памяти на каждом.
 4. **Остальные транспорты.** olcRTC, OpenFlux, DNS-туннели (dnstun, MasterDNS, CottenDNS, Soar), SlipStream и

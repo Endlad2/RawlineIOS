@@ -44,3 +44,51 @@ func BuildConfigJSON(profileJSON, settingsJSON string) (string, error) {
 	b, err := json.Marshal(run)
 	return string(b), err
 }
+
+// EditableJSON is what the profile editor shows: the profile's sing-box outbound/endpoint, or its
+// Xray outbound, indented. Profiles without either (native transports) start from a template.
+func EditableJSON(profileJSON string) (string, error) {
+	var profile Profile
+	if err := json.Unmarshal([]byte(profileJSON), &profile); err != nil {
+		return "", errors.New("profile: " + err.Error())
+	}
+	var obj map[string]any
+	switch {
+	case profile.Xray != nil:
+		obj = profile.Xray
+	case profile.Outbound != nil:
+		obj = profile.Outbound
+	default:
+		obj = map[string]any{"type": "socks", "server": "", "server_port": 1080}
+	}
+	b, err := json.MarshalIndent(obj, "", "  ")
+	return string(b), err
+}
+
+// ProfileFromEditor reads one sing-box outbound/endpoint or Xray outbound typed or edited in the
+// editor and returns the profile JSON, named name. The result still goes through CheckRunConfig
+// before it is saved.
+func ProfileFromEditor(name, editedJSON string) (string, error) {
+	var probe map[string]any
+	if err := json.Unmarshal([]byte(editedJSON), &probe); err != nil {
+		return "", errors.New("JSON: " + err.Error())
+	}
+	profiles, err := parseJSON(editedJSON)
+	if err != nil {
+		return "", err
+	}
+	if len(profiles) != 1 {
+		return "", errors.New("the editor holds exactly one outbound")
+	}
+	p := profiles[0]
+	if p.Outbound == nil && p.Xray == nil {
+		return "", errors.New("not a sing-box or Xray outbound")
+	}
+	p.Supported = true
+	p.Link = ""
+	if name != "" {
+		p.Name = name
+	}
+	b, err := json.Marshal(p)
+	return string(b), err
+}

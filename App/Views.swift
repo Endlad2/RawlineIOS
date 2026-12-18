@@ -67,6 +67,8 @@ struct ProfilesView: View {
     @EnvironmentObject private var store: ProfileStore
     @State private var showingImport = false
     @State private var importText = ""
+    @State private var editing: EditorTarget?
+    @State private var choosingWarp = false
 
     var body: some View {
         NavigationStack {
@@ -95,7 +97,19 @@ struct ProfilesView: View {
                     let list = store.db.profiles
                     ForEach(list) { profile in
                         Button { store.select(profile) } label: {
-                            ProfileRow(profile: profile, selected: profile.id == store.selected?.id, latency: store.latency[profile.id])
+                            ProfileRow(profile: profile, selected: profile.id == store.selected?.id, latency: store.latency[profile.id],
+                                       exitInfo: store.exitInfo[profile.id])
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button("Изменить") { editing = EditorTarget(profile: profile) }.tint(.blue)
+                        }
+                        .contextMenu {
+                            Button { editing = EditorTarget(profile: profile) } label: { Label("Изменить", systemImage: "pencil") }
+                            Button { store.ipTest(profile) } label: { Label("Узнать IP и страну", systemImage: "globe") }
+                                .disabled(!profile.supported)
+                            if let link = profile.link {
+                                Button { UIPasteboard.general.string = link } label: { Label("Копировать ссылку", systemImage: "doc.on.doc") }
+                            }
                         }
                     }
                     .onDelete { store.delete(at: $0, in: list) }
@@ -118,8 +132,21 @@ struct ProfilesView: View {
                             if let text = UIPasteboard.general.string { Task { await store.importText(text) } }
                         } label: { Label("Из буфера обмена", systemImage: "doc.on.clipboard") }
                         Button { showingImport = true } label: { Label("Ввести ссылку или подписку", systemImage: "link") }
+                        Button { editing = EditorTarget(profile: nil) } label: { Label("Вручную (JSON)", systemImage: "curlybraces") }
+                        Button { choosingWarp = true } label: { Label("Cloudflare WARP", systemImage: "cloud") }
+                            .disabled(store.registeringWarp)
                     } label: { Image(systemName: "plus") }
                 }
+            }
+            .confirmationDialog("Новое устройство WARP", isPresented: $choosingWarp, titleVisibility: .visible) {
+                Button("WireGuard") { Task { await store.addWarp(mode: "wireguard") } }
+                Button("MASQUE (HTTP/3)") { Task { await store.addWarp(mode: "masque") } }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Регистрирует бесплатное устройство в Cloudflare WARP и добавляет его как сервер.")
+            }
+            .sheet(item: $editing) { target in
+                ProfileEditorView(original: target.profile)
             }
             .alert("Ссылка или подписка", isPresented: $showingImport) {
                 TextField("vless://… или https://…", text: $importText)
@@ -148,6 +175,7 @@ struct ProfileRow: View {
     let profile: StoredProfile
     let selected: Bool
     var latency: Int?
+    var exitInfo: String?
 
     var body: some View {
         HStack {
@@ -158,6 +186,9 @@ struct ProfileRow: View {
                 Text(profile.supported ? profile.type.uppercased() : "\(profile.type.uppercased()) · скоро")
                     .font(.caption)
                     .foregroundStyle(profile.supported ? Color.secondary : Color.orange)
+                if let exitInfo {
+                    Text(exitInfo).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer()
             if let latency {
@@ -229,5 +260,74 @@ struct LogView: View {
 
     private func reload() {
         text = (try? String(contentsOf: AppGroup.tunnelLogFile, encoding: .utf8)) ?? ""
+    }
+}
+
+struct EditorTarget: Identifiable {
+    let id = UUID()
+    let profile: StoredProfile?
+}
+
+/// Edits one profile as its sing-box outbound (or Xray outbound) JSON; also adds one by hand. The
+/// result is checked by the core before it is saved.
+struct ProfileEditorView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @Environment(\.dismiss) private var dismiss
+    let original: StoredProfile?
+    @State private var name = ""
+    @State private var text = ""
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Название") {
+                    TextField("Мой сервер", text: $name)
+                }
+                Section {
+                    TextEditor(text: $text)
+                        .font(.system(.footnote, design: .monospaced))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .frame(minHeight: 320)
+                } header: {
+                    Text("Outbound sing-box или Xray (JSON)")
+                } footer: {
+                    if let error {
+                        Text(error).foregroundStyle(.red)
+                    } else {
+                        Text("Поддерживаются все типы ядра: vless, vmess, trojan, shadowsocks, hysteria2, tuic, wireguard, ssh, dnstt, masterdns, masque и другие. Объект с \"protocol\" — outbound Xray.")
+                    }
+                }
+            }
+            .navigationTitle(original == nil ? "Новый профиль" : "Профиль")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { save() } }
+            }
+            .onAppear(perform: load)
+        }
+    }
+
+    private func load() {
+        name = original?.name ?? ""
+        var err: NSError?
+        text = RliosEditableJSON(original?.json ?? "{}", &err)
+    }
+
+    private func save() {
+        var err: NSError?
+        let json = RliosProfileFromEditor(name.trimmingCharacters(in: .whitespaces), text, &err)
+        if let err {
+            error = err.localizedDescription
+            return
+        }
+        do {
+            try store.saveEdited(profileJSON: json, replacing: original)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }

@@ -230,3 +230,48 @@ func TestMoreCoreLinks(t *testing.T) {
 		t.Fatalf("trusttunnel %v", p.Outbound)
 	}
 }
+
+func TestDNSTunnelLinks(t *testing.T) {
+	p := mustParse(t, "dnst://t.example.com/vaydns/socks?pubkey=ABCD&user=u&password=p&record-type=TXT#v")
+	if p.Name != "v" || p.Outbound["mode"] != "vaydns" || p.Outbound["public_key"] != "abcd" || p.Outbound["record_type"] != "txt" {
+		t.Fatalf("vaydns %v", p.Outbound)
+	}
+	if get(p.Outbound, "socks", "username") != "u" {
+		t.Fatalf("socks backend %v", p.Outbound["socks"])
+	}
+	if r := p.Outbound["resolvers"].([]any); len(r) != 1 || r[0].(map[string]any)["type"] != "system" {
+		t.Fatalf("default resolver %v", r)
+	}
+	js := `{"transport":{"type":"dnstt","domain":"j.example.com","pubkey":"ab"},"backend":{"type":"custom"},"resolvers":["8.8.8.8:5353","tls://dns.google"]}`
+	p = mustParse(t, "dnst://"+base64.StdEncoding.EncodeToString([]byte(js))+"#j")
+	r := p.Outbound["resolvers"].([]any)
+	if len(r) != 2 || r[0].(map[string]any)["server_port"] != 5353 || r[1].(map[string]any)["server_port"] != 853 {
+		t.Fatalf("resolvers %v", r)
+	}
+	p = mustParse(t, "dnst://m.example.com/masterdns/socks?mkey=k&encryption=5")
+	if p.Type != "masterdns" || p.Outbound["encryption_method"] != "aes-256-gcm" || p.Outbound["mode"] != "socks5" {
+		t.Fatalf("masterdns %v", p.Outbound)
+	}
+	p = mustParse(t, "masque://KEY@1.2.3.4?address=172.16.0.2&network=h3")
+	if !p.Endpoint || p.Outbound["http_version"] != 3 || p.Outbound["disable_version_fallback"] != true || p.Outbound["address"].([]string)[0] != "172.16.0.2/32" {
+		t.Fatalf("masque %v", p.Outbound)
+	}
+}
+
+func TestWarpProfile(t *testing.T) {
+	id := WarpIdentity{IPv4: "172.16.0.2", IPv6: "2606:4700:110:8a36::2", PrivateKey: "YNXtAzepDqRv9H52osJVDQnznT5AL11eVK3Esi4aaV4=",
+		PeerPublicKey: "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", Endpoint: "engage.cloudflareclient.com:2408", Reserved: "1,2,3"}
+	p, err := WarpProfile("wireguard", id)
+	if err != nil || p.Name != "WARP" || !p.Endpoint || p.Outbound["mtu"] != 1280 {
+		t.Fatalf("wg %v %+v", err, p)
+	}
+	peer := p.Outbound["peers"].([]any)[0].(map[string]any)
+	if peer["public_key"] != id.PeerPublicKey || peer["persistent_keepalive_interval"] != 10 {
+		t.Fatalf("peer %v", peer)
+	}
+	id.Endpoint = "162.159.198.2:443"
+	p, err = WarpProfile("masque", id)
+	if err != nil || p.Type != "masque" || p.Outbound["server"] != "162.159.198.2" || p.Outbound["http_version"] != 3 {
+		t.Fatalf("masque %v %+v", err, p.Outbound)
+	}
+}

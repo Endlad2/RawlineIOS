@@ -3,9 +3,14 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 
 	"RawlineCore/mobile"
@@ -13,6 +18,17 @@ import (
 )
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+// masqueSample uses fresh P-256 keys: MASQUE identities are ECDSA keys in DER, unlike WireGuard's.
+func masqueSample() string {
+	own, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	peer, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ownDER, _ := x509.MarshalECPrivateKey(own)
+	peerDER, _ := x509.MarshalPKIXPublicKey(&peer.PublicKey)
+	return "masque://" + url.QueryEscape(base64.StdEncoding.EncodeToString(ownDER)) +
+		"@engage.cloudflareclient.com:443?publickey=" + url.QueryEscape(base64.StdEncoding.EncodeToString(peerDER)) +
+		"&address=172.16.0.2,2606:4700:110:8a36::2&network=h3"
+}
 
 func main() {
 	links := []string{
@@ -39,6 +55,11 @@ func main() {
 		"mierus://user:pw@m.example.com?protocol=TCP&port=8964&port=9000-9010&multiplexing=MULTIPLEXING_HIGH",
 		"ssh://root:pw@ssh.example.com:2222",
 		"tt://u:p@tt.example.com:443?congestion_control=bbr&custom_sni=cdn.example.com",
+		"dnst://t.example.com/dnstt/socks?pubkey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef#dnstt",
+		"dnst://v.example.com/vaydns/custom?pubkey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&record-type=txt&idle-timeout=30s#vay",
+		"dnst://" + base64.StdEncoding.EncodeToString([]byte(`{"tag":"json","transport":{"type":"dnstt","domain":"j.example.com","pubkey":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"backend":{"type":"ssh","user":"u","password":"p"},"resolvers":["8.8.8.8","tls://dns.google","https://1.1.1.1/dns-query"]}`)),
+		"dnst://m.example.com/masterdns/socks?mkey=secretkey&encryption=2#mdns",
+		masqueSample(),
 	}
 	failed := 0
 	for _, link := range links {

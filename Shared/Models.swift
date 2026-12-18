@@ -10,6 +10,7 @@ struct StoredProfile: Codable, Identifiable, Hashable {
     var native: Bool
     var note: String?
     var group: String?
+    var link: String?
     var json: String
 
     /// Builds profiles from the JSON array RliosParseLinks returns.
@@ -26,6 +27,7 @@ struct StoredProfile: Codable, Identifiable, Hashable {
                 native: item["native"] as? Bool ?? false,
                 note: item["note"] as? String,
                 group: group,
+                link: (item["link"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                 json: json
             )
         }

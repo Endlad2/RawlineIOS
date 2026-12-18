@@ -146,3 +146,29 @@ func TestXrayJSONOutbound(t *testing.T) {
 		t.Fatalf("%+v %v", profiles, err)
 	}
 }
+
+func TestEditorRoundTrip(t *testing.T) {
+	p := mustParse(t, "trojan://pass@t.example.com:443#t")
+	raw, _ := json.Marshal(p)
+	text, err := EditableJSON(string(raw))
+	if err != nil || !strings.Contains(text, "\"password\": \"pass\"") {
+		t.Fatalf("editable %v %s", err, text)
+	}
+	edited := strings.Replace(text, "t.example.com", "u.example.com", 1)
+	out, err := ProfileFromEditor("renamed", edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Profile
+	_ = json.Unmarshal([]byte(out), &back)
+	if back.Name != "renamed" || back.Outbound["server"] != "u.example.com" || !back.Supported {
+		t.Fatalf("back %+v", back)
+	}
+	if _, err := ProfileFromEditor("", `{"type":`); err == nil {
+		t.Fatal("broken JSON accepted")
+	}
+	out, err = ProfileFromEditor("x", `{"protocol":"vless","settings":{"vnext":[]},"streamSettings":{"network":"xhttp"}}`)
+	if err != nil || !strings.Contains(out, `"xray"`) {
+		t.Fatalf("xray %v %s", err, out)
+	}
+}

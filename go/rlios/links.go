@@ -137,6 +137,10 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseSSH(link)
 	case "tt":
 		p, err = parseTrustTunnel(link)
+	case "dnst":
+		p, err = parseDnst(link)
+	case "masque":
+		p, err = parseMasque(link)
 	default:
 		if kind, native := nativeSchemes[scheme]; native {
 			return Profile{
