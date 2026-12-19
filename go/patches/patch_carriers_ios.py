@@ -17,4 +17,5 @@ SELF_CONTAINED = {"sstp": "swiftsstp"}
 
 for name, module in SELF_CONTAINED.items():
     carrierpatch.copy_tree(src / name, core / "carriers" / name, name, {module: "RawlineCore/carriers/" + name})
+    carrierpatch.record_package(core, "RawlineCore/carriers/" + name)
     print(name, "->", core / "carriers" / name)

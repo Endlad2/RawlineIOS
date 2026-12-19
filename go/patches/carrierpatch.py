@@ -48,32 +48,66 @@ def program_file(s: str, pkg: str) -> str:
     return drop_unused_imports(s)
 
 
-def copy_tree(src: Path, dst: Path, pkg: str, renames: dict, keep=lambda rel: True, edit=lambda rel, s: s):
-    """Copies src's .go files (no tests) to dst: root files get program_file, every file the import
-    renames (old module path -> new); edit(rel, text) runs last for transport-specific changes."""
+SKIP_DIRS = {".git", "testdata", "node_modules", "docs", "examples", "example"}
+
+
+def is_main_package(text: str) -> bool:
+    return re.search(r"^package main$", text, re.M) is not None
+
+
+def copy_tree(src: Path, dst: Path, pkg: str, renames: dict, keep=lambda rel: True, edit=lambda rel, s: s,
+              prog_dir: str = ""):
+    """Copies src's Go packages (no tests) to dst. The program's directory prog_dir ("" = src itself)
+    gets program_file and the Run entry; other package main directories (servers, tools) are left
+    out. Every file gets the import renames (old module path -> new); edit(rel, text) runs last.
+    Non-Go files are copied only next to a go:embed."""
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir(parents=True)
+    prog = Path(prog_dir) if prog_dir else Path(".")
+    embed_dirs = set()
+    sources = []
     for path in sorted(src.rglob("*")):
         rel = path.relative_to(src)
-        if not path.is_file() or path.name.endswith("_test.go") or not keep(rel) or "testdata" in rel.parts:
+        if (not path.is_file() or SKIP_DIRS.intersection(rel.parts) or not keep(rel)
+                or path.name in ("go.mod", "go.sum", "go.work", "go.work.sum")):
+            continue
+        sources.append((path, rel))
+        if path.suffix == ".go" and "//go:embed" in path.read_text(encoding="utf-8", errors="replace"):
+            embed_dirs.add(rel.parent)
+    main_dirs = {rel.parent for path, rel in sources if path.suffix == ".go" and not path.name.endswith("_test.go")
+                 and is_main_package(path.read_text(encoding="utf-8", errors="replace"))}
+    for path, rel in sources:
+        if rel.parent in main_dirs and rel.parent != prog:
             continue
         if path.suffix != ".go":
-            # go:embed assets of the packages below the root.
-            if len(rel.parts) > 1:
+            if any(rel.parent == d or d in rel.parents for d in embed_dirs):
                 (dst / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, dst / rel)
+            continue
+        if path.name.endswith("_test.go"):
             continue
         s = path.read_text(encoding="utf-8")
         for old, new in renames.items():
             s = s.replace('"' + old + "/", '"' + new + "/").replace('"' + old + '"', '"' + new + '"')
-        if len(rel.parts) == 1 and re.search(r"^package main$", s, re.M):
+        # One build has one pion/turn: FreeTurn's v5.1 speaks pion/transport/v5, so everyone does.
+        s = s.replace('"github.com/pion/transport/v4', '"github.com/pion/transport/v5')
+        if rel.parent == prog and is_main_package(s):
             s = program_file(s, pkg)
         s = edit(rel, s)
         out = dst / rel
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(s, encoding="utf-8", newline="\n")
-    write_entry(dst, pkg)
+    write_entry(dst / prog, pkg)
+
+
+def record_package(core: Path, import_path: str):
+    """Adds the program's import path to carriers/packages.txt (prepare_core_ios.sh lists their deps)."""
+    f = core / "carriers" / "packages.txt"
+    have = f.read_text(encoding="utf-8").split() if f.exists() else []
+    if import_path not in have:
+        have.append(import_path)
+    f.write_text("\n".join(have) + "\n", encoding="utf-8", newline="\n")
 
 
 def write_entry(dst: Path, pkg: str):

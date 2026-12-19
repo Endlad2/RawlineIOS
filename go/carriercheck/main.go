@@ -10,11 +10,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
+	cottendns "RawlineCore/carriers/cottendns/cmd/rawline-cottendns"
 	"RawlineCore/carriers/freeturn"
+	olcrtc "RawlineCore/carriers/olcrtc/cmd/rawline-olcrtc"
+	openflux "RawlineCore/carriers/openflux/mobile/cmd/rawline-openflux"
+	openfluxkey "RawlineCore/carriers/openfluxkey/cmd/rawline-openfluxkey"
 	"RawlineCore/carriers/qwdtt"
+	soar "RawlineCore/carriers/soar/cmd/rawline-soar"
 	"RawlineCore/carriers/sstp"
 )
 
@@ -38,6 +44,16 @@ func run(entry func([]string, io.Reader, io.Writer) error, flag string, cfg map[
 }
 
 func main() {
+	// What linking every transport costs before any runs: package init allocations stay resident
+	// in the Network Extension, whose budget is about 50 MB.
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	fmt.Printf("memory after init: heap %.1f MB, from OS %.1f MB\n", float64(m.HeapAlloc)/1e6, float64(m.Sys)/1e6)
+	if m.HeapAlloc > 12<<20 {
+		fmt.Println("FAIL package init keeps more than 12 MB of heap")
+		os.Exit(1)
+	}
 	base := map[string]any{
 		"peer": "127.0.0.1:9", "password": "ci", "hashes": []string{"rawline-ci"}, "mode": "wg",
 		"device_id": "00000000-0000-4000-8000-000000000000", "listen": "127.0.0.1:1", "socks": "127.0.0.1:2",
@@ -82,6 +98,17 @@ func main() {
 			fail = true
 		} else {
 			fmt.Printf("ok   freeturn: %v\n", err)
+		}
+	}
+	// No SOCKS listener, no credentials: every client refuses before it dials anything.
+	for name, entry := range map[string]func([]string, io.Reader, io.Writer) error{
+		"olcrtc": olcrtc.Run, "openflux": openflux.Run, "openfluxkey": openfluxkey.Run, "cottendns": cottendns.Run, "soar": soar.Run,
+	} {
+		if err := run(entry, "--rawline-config", map[string]any{"socks": "0.0.0.0:1"}); err == nil {
+			fmt.Printf("FAIL %s: accepted a config without a loopback SOCKS listener\n", name)
+			fail = true
+		} else {
+			fmt.Printf("ok   %s: %v\n", name, err)
 		}
 	}
 	if fail {

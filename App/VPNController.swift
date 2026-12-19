@@ -78,13 +78,14 @@ final class VPNController: ObservableObject {
         }
     }
 
-    /// The VK captcha a native transport (qWDTT) waits for: its redirect address, or nil.
-    func pendingCaptcha() async -> URL? {
+    /// The captcha a native transport waits for ("CAPTCHA_SOLVE|mode|address|..."), or nil: VK's (qWDTT,
+    /// answered with its success_token) or a provider page whose cookies go back (OpenFlux, mode "cookies").
+    func pendingCaptcha() async -> CaptchaRequest? {
         guard let reply = await message("captcha"), !reply.isEmpty else { return nil }
         let parts = String(decoding: reply, as: UTF8.self).split(separator: "|", omittingEmptySubsequences: false)
         guard parts.count >= 3, parts[0] == "CAPTCHA_SOLVE", let url = URL(string: String(parts[2])),
               url.scheme == "https" else { return nil }
-        return url
+        return CaptchaRequest(url: url, cookies: parts[1] == "cookies")
     }
 
     /// Hands the web view's success_token (or "error:closed") back to the transport.

@@ -33,24 +33,22 @@ type Profile struct {
 	// Carrier is a native transport's bridge config (Type names the transport); see carrier.go.
 	Carrier map[string]any `json:"carrier,omitempty"`
 
+	// TCPOnly: the transport's SOCKS bridge carries TCP alone (no UDP ASSOCIATE).
+	TCPOnly bool `json:"tcp_only,omitempty"`
+
 	needsAccount bool
 }
 
 // Schemes RawlineMobile imports that run through a native client process on Android. On iOS each
 // one must become an in-process library first (PORTING.md, stage 3+).
 var nativeSchemes = map[string]string{
-	"mrtt":      "mrtt",
-	"csqtt":     "csqtt",
-	"wdttplus":  "wdttplus",
-	"wdtt":      "wdttplus",
-	"olcrtc":    "olcrtc",
-	"openflux":  "openflux",
-	"slipnet":   "slipstream",
-	"stormdns":  "masterdns",
-	"cottendns": "cottendns",
-	"soar":      "soar",
-	"aivpn":     "aivpn",
-	"phobos":    "phobos",
+	"mrtt":     "mrtt",
+	"csqtt":    "csqtt",
+	"wdttplus": "wdttplus",
+	"wdtt":     "wdttplus",
+	"slipnet":  "slipstream",
+	"aivpn":    "aivpn",
+	"phobos":   "phobos",
 }
 
 // ParseText splits a pasted text, a QR payload or a subscription body into profiles. Base64
@@ -161,6 +159,12 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseSstp(link)
 	case "freeturn":
 		p, err = parseFreeturn(link)
+	case "olcrtc":
+		p, err = parseOlcRTC(link)
+	case "openflux":
+		p, err = parseOpenFlux(link)
+	case "stormdns", "cottendns", "soar":
+		p, err = parseWhiteDNS(link, scheme)
 	case "dnst":
 		p, err = parseDnst(link)
 	case "masque":

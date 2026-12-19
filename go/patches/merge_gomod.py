@@ -43,7 +43,9 @@ have = requires((core / "go.mod").read_text(encoding="utf-8"))
 want = requires(carrier_mod.read_text(encoding="utf-8"))
 changed = []
 for mod, ver in sorted(want.items()):
-    if mod in core_own:
+    if mod in core_own or ver == "v0.0.0" or ver.startswith("v0.0.0-00010101000000"):
+        # v0.0.0: a module the carrier's go.mod replaces with a local directory, which its patch
+        # script already moved into RawlineCore.
         continue
     if mod not in have or semver_key(ver) > semver_key(have[mod]):
         changed.append(f"{mod}@{ver}")

@@ -35,6 +35,7 @@ PATCHES="$ROOT/third_party/rawlinemobile/scripts"
 # RawlineCore/carriers/<name>; their modules join RawlineCore's go.mod (go/patches/merge_gomod.py:
 # RawlineCore's own versions stay). go.sum is filled for iOS and for the Linux checks in CI.
 CARRIERS="$ROOT/third_party/rawlinemobile/carriers"
+rm -f "$CORE/carriers/packages.txt"
 "$PY" "$ROOT/go/patches/patch_qwdtt_ios.py" "$RAWLINE" "$CORE"
 "$PY" "$ROOT/go/patches/merge_gomod.py" "$RAWLINE/qwdtt/go.mod" "$CORE"
 "$PY" "$ROOT/go/patches/patch_carriers_ios.py" "$CARRIERS" "$CORE"
@@ -51,9 +52,33 @@ fi
 test "$(git -C "$FT_SRC" rev-parse HEAD)" = "$FREETURN"
 "$PY" "$ROOT/go/patches/patch_freeturn_ios.py" "$FT_SRC" "$CARRIERS" "$CORE"
 "$PY" "$ROOT/go/patches/merge_gomod.py" "$FT_SRC/go.mod" "$CORE"
+# The other transports RawlineMobile builds from an upstream checkout plus its own client, at the
+# commits its scripts/build_olcrtc.sh, build_carrier_clients.sh and build_dns_engines.sh pin.
+fetch_upstream() { # <dir> <url> <commit>
+  if [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$3" ]; then
+    rm -rf "$1"
+    git init -q "$1"
+    git -C "$1" fetch -q --depth=1 "$2" "$3"
+    git -C "$1" checkout -q --detach FETCH_HEAD
+  fi
+  test "$(git -C "$1" rev-parse HEAD)" = "$3"
+}
+while read -r name url commit; do
+  fetch_upstream "$RAWLINE/.rlios-src/$name" "$url" "$commit"
+  for mod in $("$PY" "$ROOT/go/patches/patch_upstream_ios.py" "$name" "$RAWLINE/.rlios-src/$name" "$CARRIERS" "$CORE" | tr -d '\r'); do
+    "$PY" "$ROOT/go/patches/merge_gomod.py" "$mod" "$CORE"
+  done
+done <<'EOF_UPSTREAM'
+olcrtc https://github.com/ghostlane-project/olcrtc.git 00189effcb03c7a3ca1f5a8d0dc46b8f64283b7e
+openflux https://github.com/p1neappleXpress/OpenFlux.git f492a1a33b7581ad8f88118f97e0b866adda3cdc
+openfluxkey https://github.com/wlruscfd/openflux-server.git fc5647767c9daba6571ec3157f9be9b6ffe6e551
+cottendns https://github.com/TaJirax/cottenDNS.git ac8e86ed83a5006ab320468daaebe759d9574da6
+soar https://github.com/getlantern/soar.git 2a113bf20907a305c6bfb4b0f49141a88a10b5ce
+EOF_UPSTREAM
+# go.sum for every transport program, for iOS and for the Linux checks in CI.
 for os in ios linux; do
   (cd "$CORE" && GOFLAGS=-mod=mod GOOS=$os GOARCH=arm64 CGO_ENABLED=0 go list -deps \
-    -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0,rlios_core ./carriers/... > /dev/null)
+    -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0,rlios_core $(cat carriers/packages.txt) > /dev/null)
 done
 
 # Same REALITY client overlay as script/build_android.sh.

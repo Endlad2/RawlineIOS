@@ -28,8 +28,12 @@ func (s *proxySet) add(p Profile, tag, detour string) error {
 		}
 		auth := randomAuth()
 		s.carriers = append(s.carriers, CarrierSpec{Kind: p.Type, Tag: tag, Config: copyMap(p.Carrier), User: auth, Pass: auth})
-		s.outbounds = append(s.outbounds, map[string]any{"type": "socks", "tag": tag, "server": "127.0.0.1",
-			"server_port": 0, "version": "5", "username": auth, "password": auth})
+		out := map[string]any{"type": "socks", "tag": tag, "server": "127.0.0.1",
+			"server_port": 0, "version": "5", "username": auth, "password": auth}
+		if p.TCPOnly {
+			out["network"] = "tcp"
+		}
+		s.outbounds = append(s.outbounds, out)
 		return nil
 	}
 	if !p.Supported || (p.Outbound == nil && p.Xray == nil) {

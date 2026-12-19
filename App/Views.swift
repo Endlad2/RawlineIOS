@@ -52,14 +52,14 @@ struct HomeView: View {
                     if vpn.status == .connected {
                         memory = await vpn.memoryStatus()
                     }
-                    if captcha == nil, let url = await vpn.pendingCaptcha() {
-                        captcha = CaptchaRequest(url: url)
+                    if captcha == nil, let request = await vpn.pendingCaptcha() {
+                        captcha = request
                     }
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                 }
             }
             .sheet(item: $captcha) { request in
-                CaptchaView(url: request.url) { result in
+                CaptchaView(request: request) { result in
                     captcha = nil
                     Task { await vpn.submitCaptcha(result) }
                 }

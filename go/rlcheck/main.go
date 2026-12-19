@@ -180,6 +180,14 @@ func main() {
 			rlios.RegisterCarrier("freeturn", func() rlios.Carrier { return linkedCarrier{} })
 			return rlios.ParseLink("freeturn://" + base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"provider":"direct","peer":"198.51.100.4:56000","mode":"tcp"}`)))
 		},
+		"olcrtc": func() (rlios.Profile, error) {
+			rlios.RegisterCarrier("olcrtc", func() rlios.Carrier { return linkedCarrier{} })
+			return rlios.ParseLink("olcrtc://jitsi?datachannel@meet.example.com/room#" + strings.Repeat("ab", 32))
+		},
+		"openfluxkey": func() (rlios.Profile, error) {
+			rlios.RegisterCarrier("openfluxkey", func() rlios.Carrier { return linkedCarrier{} })
+			return rlios.ParseLink("openflux://import?data=" + base64.RawURLEncoding.EncodeToString([]byte(`{"transport":"yandex","doc_url":"https://docs.example.com/d"}`)))
+		},
 		"openvpn": func() (rlios.Profile, error) {
 			profiles, err := rlios.ParseText(ovpnSample())
 			if err != nil {

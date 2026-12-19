@@ -32,4 +32,5 @@ with tempfile.TemporaryDirectory() as tmp:
                     str(stage / "internal" / "session" / "provider.go")], check=True)
     carrierpatch.copy_tree(stage, core / "carriers" / "freeturn", "freeturn",
                            {"github.com/samosvalishe/free-turn-proxy": "RawlineCore/carriers/freeturn"})
+carrierpatch.record_package(core, "RawlineCore/carriers/freeturn")
 print("freeturn ->", core / "carriers" / "freeturn")

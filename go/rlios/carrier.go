@@ -88,7 +88,9 @@ func (c CarrierSpec) PrivateConfig() map[string]any {
 	return out
 }
 
-// vkCaptchaDomains are the hosts of VK's captcha page and its assets (RawlineMobile's
-// MobileCaptchaController loads the same page).
+// vkCaptchaDomains are the hosts of the captcha pages native transports ask the app to show (VK's,
+// and Yandex SmartCaptcha for OpenFlux) and their assets, as RawlineMobile's MobileCaptchaController
+// loads them. They go direct while a native transport runs: its bridge may wait for that captcha.
 var vkCaptchaDomains = []string{"vk.com", "vk.ru", "vk.me", "vkontakte.ru", "vkuser.net", "userapi.com",
-	"vk-cdn.net", "vkuseraudio.net", "mycdn.me", "okcdn.ru"}
+	"vk-cdn.net", "vkuseraudio.net", "mycdn.me", "okcdn.ru",
+	"yandex.ru", "yandex.net", "yandex.com", "ya.ru", "yastatic.net", "yandexcloud.net"}
