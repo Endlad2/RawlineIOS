@@ -32,6 +32,16 @@
 2. **Память расширения ~50 МБ** (jetsam убивает процесс без предупреждения) — см. §2.1.
 3. **Нет per-app VPN** для обычного приложения (только MDM). Раздельное туннелирование — по доменам/IP/rule-set,
    а не по пакетам приложений (`TunApplicationPolicy.kt`, `AppManagerActivity.kt` не переносятся).
+   **3.1. Per-app VPN через профиль управления.** Проверено по документации Apple и форуму разработчиков:
+   payload `com.apple.vpn.managed.applayer` (AppLayerVPN) с `VPNUUID` и `VPNSubType` = bundle id расширения
+   работает с нашим `NEPacketTunnelProvider` без изменений кода, но приложения привязываются к нему только
+   как **управляемые** (установленные/взятые под управление MDM, ключ `VPNUUID` у приложения задаёт MDM).
+   Поэтому вручную установленный `.mobileconfig` per-app не включает: Apple перечисляет для AppLayerVPN
+   только способы User Enrollment, Device Enrollment и ADE. Остаются: свой MDM (например NanoMDM/MicroMDM,
+   Jamf, Mosyle) с регистрацией своего же устройства — тогда per-app работает, в том числе через Safari
+   domains / Associated domains; и `NETestAppMapping` — механизм Apple только для разработческих сборок.
+   Shadowrocket, Stash, Loon, Surge на iOS per-app тоже не предлагают — у всех маршрутизация по доменам,
+   IP и наборам правил, как здесь.
 4. **Нет `protect(fd)`.** Сокеты расширения и так не попадают в собственный туннель; `UsePlatformAutoDetectInterfaceControl`
    = true и no-op. Дескриптор utun ищется перебором (`UTUN_OPT_IFNAME`), без приватного API.
 5. **App Store.** Нужен Apple Developer Program, entitlement `packet-tunnel-provider`, App Group; VPN-приложение
@@ -171,7 +181,7 @@ sing-box и Xray с ними собираются, CI проверяет кон�
 | Деплой сервера по SSH (MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn), управление клиентами, QR | `deploy/*` (~8,8 тыс. строк Kotlin, из них WDTT Plus Exit — 4,4 тыс.), `ui/Deploy*`, `*ClientsActivity.kt` | Go-SSH (`golang.org/x/crypto/ssh`) в фреймворке, экраны SwiftUI | 🟡 `go/rlios/deploy*.go` + `App/Deploy.swift`: установка и удаление qWDTT, CSQTT, MRTT, FreeTurn, olcRTC (ключ хоста до отправки пароля, sudo через stdin, установщики по SHA-256, автопорты, откат qWDTT), клиенты FreeTurn; серверы в Keychain. Админка qWDTT/MRTT (`deploy_admin.go`, пиннинг сертификата, MRTT через SSH): доступы, устройства, срок, ссылки. Не перенесено: установка WDTT Plus (слой сохранности данных, ~5,6 тыс. строк), админка WDTT Plus, подписки MRTT на несколько узлов | 7 |
 | Бэкап/восстановление, WebDAV, формат `.rwl` | `database/backup/*` | 🟡 своя копия JSON (серверы, подписки, настройки) через Share Sheet; восстановление из `.rwlbackup`/`.thrbackup` десктопа/Android (контейнер — Go `ExtractBackupDatabase`, база — системный SQLite); WebDAV (Настройки → WebDAV): та же папка, что у десктопа и Android, загрузка своей копии, список и восстановление; пароль в Keychain. запись `.rwlbackup` (база в схеме десктопа + контейнер THRN из Go) | 5 |
 | Виджет, Quick Settings tile, ярлыки | `appwidget`, `bg/TileService.kt`, `Quick*Shortcut.kt` | ✅ App Intents (Команды, Siri, кнопка действия); виджет WidgetKit (состояние, сервер, переключатель на iOS 17+); переключатель Пункта управления `ControlWidget` (iOS 18). Виджет и переключатель запускают туннель с последним собранным приложением конфигом | 5 |
-| Per-app proxy | `TunApplicationPolicy.kt`, `AppListActivity.kt` | — | ⛔ (см. §2.3) |
+| Per-app proxy | `TunApplicationPolicy.kt`, `AppListActivity.kt` | только через MDM (§2.3.1) | ⛔ из приложения |
 | Дополнительные ядра / загрузка бинарников | `update/*` | — | ⛔ (App Store 2.5.2) |
 | Обновления приложения | `update/*` | TestFlight / App Store | ⛔ своё обновление |
 | Дашборд sing-box (clash API) | `bg/SingBoxDashboard.kt` | сервис `api` ядра на 127.0.0.1:19191 с sing-box-dashboard из бандла, WKWebView только на loopback | 🟡 |
