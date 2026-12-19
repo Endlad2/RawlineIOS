@@ -286,6 +286,9 @@ struct SettingsView: View {
                 Section("Резервные копии") {
                     NavigationLink("WebDAV") { WebDAVView() }
                 }
+                Section("Серверы") {
+                    NavigationLink("Мои серверы (установка по SSH)") { DeployListView() }
+                }
                 Section("Туннель") {
                     Toggle("IPv6", isOn: $store.settings.ipv6)
                     Toggle("Локальная сеть напрямую", isOn: $store.settings.bypassLAN)

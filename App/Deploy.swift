@@ -1,0 +1,495 @@
+import RawlineCore
+import SwiftUI
+import UIKit
+
+/// Servers the app installs over SSH (RawlineMobile's deploy screens). The engine is Go (rlios deploy*.go);
+/// the saved servers, SSH passwords and keys included, live in one Keychain item on this device only.
+enum DeployStore {
+    private static let account = "deploy-servers"
+
+    static func all() -> [[String: String]] {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account,
+                                    kSecReturnData as String: true]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+              let list = try? JSONDecoder().decode([[String: String]].self, from: data) else { return [] }
+        return list
+    }
+
+    static func write(_ list: [[String: String]]) {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account]
+        SecItemDelete(query as CFDictionary)
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    static func save(_ server: [String: String]) {
+        var list = all().filter { $0["id"] != server["id"] }
+        list.append(server)
+        write(list)
+    }
+
+    static func remove(_ id: String) { write(all().filter { $0["id"] != id }) }
+
+    static func json(_ server: [String: String]) -> String {
+        (try? String(decoding: JSONEncoder().encode(server), as: UTF8.self)) ?? "{}"
+    }
+
+    static func parse(_ json: String) -> [String: String]? {
+        try? JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+    }
+
+    static let kinds: [(String, String)] = [("qwdtt", "qWDTT"), ("csqtt", "CSQTT"), ("mrtt", "MRTT"),
+                                            ("freeturn", "FreeTurn"), ("olcrtc", "olcRTC"), ("wdttplus", "WDTT Plus")]
+    static func title(_ kind: String) -> String { kinds.first { $0.0 == kind }?.1 ?? kind }
+}
+
+struct DeployListView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @State private var servers: [[String: String]] = []
+    @State private var created: [String: String]?
+
+    var body: some View {
+        List {
+            if servers.isEmpty {
+                Text("Установите свой сервер на VPS по SSH: приложение скачает официальный установщик протокола, проверит его контрольную сумму и выдаст ссылку для профиля.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(servers, id: \.["id"]) { server in
+                NavigationLink {
+                    DeployEditorView(server: server, onChange: reload)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(server["name"].flatMap { $0.isEmpty ? nil : $0 } ?? server["host"] ?? "")
+                        Text("\(DeployStore.title(server["kind"] ?? "")) · \(server["host"] ?? "") · \(server["installed"] == "true" ? "установлен" : "не установлен")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onDelete { offsets in
+                for i in offsets { DeployStore.remove(servers[i]["id"] ?? "") }
+                reload()
+            }
+        }
+        .navigationTitle("Мои серверы")
+        .toolbar {
+            Menu {
+                ForEach(DeployStore.kinds, id: \.0) { kind in
+                    Button(kind.1) { created = DeployStore.parse(RliosDeployNewServer(kind.0)) }
+                }
+            } label: { Image(systemName: "plus") }
+        }
+        .sheet(item: Binding(get: { created.map(IdentifiedServer.init) }, set: { created = $0?.server }), onDismiss: reload) { item in
+            NavigationStack {
+                DeployEditorView(server: item.server, onChange: reload)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { created = nil } } }
+            }
+            .environmentObject(store)
+        }
+        .onAppear(perform: reload)
+    }
+
+    private func reload() { servers = DeployStore.all() }
+}
+
+private struct IdentifiedServer: Identifiable, Hashable {
+    let server: [String: String]
+    var id: String { server["id"] ?? "" }
+}
+
+struct DeployEditorView: View {
+    @State var server: [String: String]
+    let onChange: () -> Void
+    @State private var message: String?
+    @State private var run: DeployRunner?
+    @State private var confirmRemove = false
+    @EnvironmentObject private var store: ProfileStore
+
+    private var kind: String { server["kind"] ?? "" }
+
+    private func field(_ key: String) -> Binding<String> {
+        Binding(get: { server[key] ?? "" }, set: { server[key] = $0 })
+    }
+
+    private func toggle(_ key: String) -> Binding<Bool> {
+        Binding(get: { server[key] == "true" }, set: { server[key] = $0 ? "true" : "false" })
+    }
+
+    var body: some View {
+        Form {
+            Section("Сервер") {
+                TextField("Название", text: field("name"))
+                TextField("IP или домен", text: field("host")).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Логин SSH", text: field("user")).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Picker("Вход", selection: field("auth")) {
+                    Text("Пароль").tag("password")
+                    Text("Ключ").tag("key")
+                }
+                if server["auth"] == "key" {
+                    TextField("Закрытый ключ (PEM / OpenSSH)", text: field("key"), axis: .vertical)
+                        .lineLimit(3...8).font(.system(.caption, design: .monospaced)).textInputAutocapitalization(.never)
+                    SecureField("Пароль ключа (если есть)", text: field("keyPassword"))
+                } else {
+                    SecureField("Пароль SSH", text: field("sshPassword"))
+                }
+                SecureField("Пароль sudo (если не root и отличается)", text: field("sudoPassword"))
+                if let fingerprint = server["hostKey"], !fingerprint.isEmpty {
+                    LabeledContent("Ключ хоста", value: fingerprint).font(.caption)
+                }
+            }
+            protocolSection
+            if kind != "olcrtc" {
+                Section {
+                    Toggle("Задать порты вручную", isOn: toggle("manualPorts"))
+                    if server["manualPorts"] == "true" {
+                        ForEach(portKeys, id: \.0) { key, title in
+                            TextField(title, text: field(key)).keyboardType(.numberPad)
+                        }
+                    }
+                } footer: {
+                    Text("Автоматически: порты установщика по умолчанию, сдвинутые, если на этом VPS уже есть другой ваш сервер.")
+                }
+            }
+            if let config = server["config"], !config.isEmpty {
+                Section("Ссылка для профиля") {
+                    Text(config).font(.caption.monospaced()).textSelection(.enabled).lineLimit(4)
+                    Button("Скопировать") { UIPasteboard.general.string = config }
+                    Button("Добавить профиль") { Task { await store.importText(config) } }
+                }
+            }
+            if kind == "freeturn", server["installed"] == "true" {
+                Section {
+                    NavigationLink("Клиенты FreeTurn") { FreeturnClientsView(server: server) }
+                }
+            }
+            Section {
+                Button("Сохранить") { save() }
+                Button(server["installed"] == "true" ? "Переустановить" : "Установить") { start(uninstall: false) }
+                    .disabled(DeployRunner.active)
+                if server["installed"] == "true" {
+                    Button("Удалить с VPS", role: .destructive) { confirmRemove = true }.disabled(DeployRunner.active)
+                }
+            } footer: {
+                if let message { Text(message).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle(DeployStore.title(kind))
+        .confirmationDialog("Удалить сервис с VPS?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) { start(uninstall: true) }
+        }
+        .sheet(item: $run, onDismiss: { onChange() }) { runner in
+            DeployRunView(runner: runner) { saved in
+                if let saved { server = saved }
+            }
+            .environmentObject(store)
+        }
+    }
+
+    private var portKeys: [(String, String)] {
+        var keys = [("sshPort", "Порт SSH"), ("peerPort", "Порт туннеля")]
+        switch kind {
+        case "qwdtt": keys += [("wgPort", "WireGuard"), ("rawPort", "RAW"), ("directPort", "Direct"), ("adminPort", "Админ-панель")]
+        case "wdttplus": keys += [("wgPort", "WireGuard"), ("localPort", "Локальный")]
+        case "freeturn": keys += [("wgPort", "WireGuard")]
+        case "mrtt": keys += [("adminPort", "API"), ("mrttRawPort", "RAW (UDP)")]
+        default: keys += [("webPort", "Панель")]
+        }
+        return keys
+    }
+
+    @ViewBuilder private var protocolSection: some View {
+        switch kind {
+        case "qwdtt":
+            Section("qWDTT") {
+                SecureField("Пароль туннеля", text: field("password"))
+                TextField("Telegram ID администратора (необязательно)", text: field("adminId")).keyboardType(.numberPad)
+                SecureField("Токен Telegram-бота (необязательно)", text: field("botToken"))
+                TextField("DNS 1", text: field("dns1")).keyboardType(.decimalPad)
+                TextField("DNS 2", text: field("dns2")).keyboardType(.decimalPad)
+            }
+        case "csqtt":
+            Section("CSQTT") {
+                SecureField("Пароль туннеля (16 букв и цифр)", text: field("password"))
+                TextField("Логин панели", text: field("webUser")).textInputAutocapitalization(.never)
+                SecureField("Пароль панели", text: field("webPassword"))
+                Toggle("Docker", isOn: toggle("docker"))
+            }
+        case "mrtt":
+            Section {
+                TextField("Домен MDTT (необязательно)", text: field("mdttDomain")).textInputAutocapitalization(.never)
+                TextField("DNS 1", text: field("dns1")).keyboardType(.decimalPad)
+                TextField("DNS 2", text: field("dns2")).keyboardType(.decimalPad)
+                Toggle("Docker", isOn: toggle("docker"))
+            } header: { Text("MRTT") } footer: {
+                Text("После установки конфиги создаются на сервере (управление сервером MRTT пока есть в Rawline на Android и компьютере).")
+            }
+        case "freeturn":
+            Section("FreeTurn") {
+                Picker("Способ", selection: field("ftMethod")) { Text("Docker").tag("docker"); Text("systemd").tag("systemd") }
+                Picker("VPN за реле", selection: field("ftBackend")) { Text("Новый WireGuard").tag("new"); Text("Внешний").tag("external") }
+                if server["ftBackend"] == "external" {
+                    TextField("Адрес VPN (хост:порт)", text: field("ftConnect")).textInputAutocapitalization(.never)
+                    Picker("Режим", selection: field("ftMode")) { Text("UDP").tag("udp"); Text("TCP").tag("tcp") }
+                }
+                TextField("Профиль обфускации", text: field("ftObf")).textInputAutocapitalization(.never)
+            }
+        case "olcrtc":
+            Section("olcRTC") {
+                Picker("Сервис", selection: field("olcService")) { Text("Jitsi").tag(""); Text("VK Teams").tag("vkteams") }
+                TextField(server["olcService"] == "vkteams" ? "Приглашение VK Teams (необязательно)" : "Комната Jitsi (https://…)",
+                          text: field("olcRoom")).textInputAutocapitalization(.never)
+            }
+        case "wdttplus":
+            Section {
+                SecureField("Главный пароль", text: field("password"))
+                TextField("DNS через запятую", text: field("dns")).textInputAutocapitalization(.never)
+            } header: { Text("WDTT Plus") } footer: {
+                Text("Установка WDTT Plus с iOS пока недоступна: её проверки сохранности клиентов ещё не перенесены.")
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func save() {
+        var error: NSError?
+        if !RliosDeployValidate(DeployStore.json(server), false, &error) {
+            message = error?.localizedDescription
+            return
+        }
+        message = nil
+        DeployStore.save(server)
+        onChange()
+    }
+
+    private func start(uninstall: Bool) {
+        var error: NSError?
+        if !RliosDeployValidate(DeployStore.json(server), !uninstall, &error) {
+            message = error?.localizedDescription
+            return
+        }
+        message = nil
+        DeployStore.save(server)
+        let runner = DeployRunner()
+        let saved = "[" + DeployStore.all().map(DeployStore.json).joined(separator: ",") + "]"
+        if !RliosDeployStart(DeployStore.json(server), saved, uninstall, runner, &error) {
+            message = error?.localizedDescription
+            return
+        }
+        DeployRunner.active = true
+        run = runner
+    }
+}
+
+/// rlios.DeployListener: the operation's state for the sheet.
+@MainActor
+final class DeployRunner: NSObject, ObservableObject, Identifiable, RliosDeployListenerProtocol {
+    static var active = false
+    let id = UUID()
+    @Published var percent = 0
+    @Published var step = "Подключение"
+    @Published var logs = ""
+    @Published var trust: String?
+    @Published var question: (title: String, message: String, options: [String])?
+    @Published var finished = false
+    @Published var error: String?
+    @Published var config = ""
+    @Published var server: [String: String]?
+
+    nonisolated func progress(_ percent: Int, step: String?) {
+        let step = step ?? ""
+        Task { @MainActor in self.percent = percent; self.step = step }
+    }
+
+    nonisolated func log(_ line: String?) {
+        let line = line ?? ""
+        Task { @MainActor in
+            self.logs += line + "\n"
+            if self.logs.count > 200_000 { self.logs = String(self.logs.suffix(200_000)) }
+        }
+    }
+
+    nonisolated func trust(_ fingerprint: String?) {
+        let fingerprint = fingerprint ?? ""
+        Task { @MainActor in self.trust = fingerprint }
+    }
+
+    nonisolated func question(_ title: String?, message: String?, optionsJSON: String?) {
+        let options = (try? JSONDecoder().decode([String].self, from: Data((optionsJSON ?? "[]").utf8))) ?? []
+        let title = title ?? "", message = message ?? ""
+        Task { @MainActor in self.question = (title, message, options) }
+    }
+
+    nonisolated func finished(_ serverJSON: String?, config: String?, errorText: String?) {
+        let server = DeployStore.parse(serverJSON ?? "")
+        let config = config ?? "", errorText = errorText ?? ""
+        Task { @MainActor in
+            // The run's server holds what it learnt: the host key, the ports it chose, the link.
+            if let server { DeployStore.save(server) }
+            self.server = server
+            self.config = config
+            self.error = errorText.isEmpty ? nil : errorText
+            if errorText.isEmpty { self.percent = 100 }
+            self.finished = true
+            self.trust = nil
+            self.question = nil
+            DeployRunner.active = false
+        }
+    }
+}
+
+struct DeployRunView: View {
+    @ObservedObject var runner: DeployRunner
+    let onClose: ([String: String]?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: ProfileStore
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                ProgressView(value: Double(runner.percent), total: 100)
+                Text(runner.step).font(.headline)
+                if let error = runner.error {
+                    Text(error).foregroundStyle(.red).textSelection(.enabled)
+                }
+                if !runner.config.isEmpty {
+                    Text(runner.config).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
+                    HStack {
+                        Button("Скопировать ссылку") { UIPasteboard.general.string = runner.config }
+                        Button("Добавить профиль") { Task { await store.importText(runner.config) } }
+                    }
+                }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        Text(runner.logs).font(.caption2.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                        Color.clear.frame(height: 1).id("end")
+                    }
+                    .onChange(of: runner.logs) { _ in proxy.scrollTo("end") }
+                }
+            }
+            .padding()
+            .navigationTitle("Сервер")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if runner.finished {
+                        Button("Готово") { onClose(runner.server); dismiss() }
+                    } else {
+                        Button("Остановить", role: .destructive) { RliosDeployCancel() }
+                    }
+                }
+            }
+            .interactiveDismissDisabled(!runner.finished)
+            .alert("Новый SSH-сервер", isPresented: Binding(get: { runner.trust != nil }, set: { if !$0 { runner.trust = nil } })) {
+                Button("Доверять") { RliosDeployApproveHost(true); runner.trust = nil }
+                Button("Отмена", role: .cancel) { RliosDeployApproveHost(false); runner.trust = nil }
+            } message: {
+                Text("Сверьте отпечаток ключа сервера с тем, что показывает ваш хостинг:\n\(runner.trust ?? "")")
+            }
+            .confirmationDialog(runner.question?.title ?? "", isPresented: Binding(get: { runner.question != nil },
+                                                                                set: { if !$0 { runner.question = nil } }),
+                                titleVisibility: .visible) {
+                ForEach(Array((runner.question?.options ?? []).enumerated()), id: \.offset) { index, option in
+                    Button(option) { RliosDeployAnswer(index); runner.question = nil }
+                }
+                Button("Отмена", role: .cancel) { RliosDeployAnswer(-1); runner.question = nil }
+            } message: {
+                Text(runner.question?.message ?? "")
+            }
+        }
+    }
+}
+
+struct FreeturnClientsView: View {
+    let server: [String: String]
+    @State private var clients: [[String: Any]] = []
+    @State private var loading = false
+    @State private var message: String?
+    @State private var newName = ""
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(clients.indices, id: \.self) { i in
+                    let name = clients[i]["name"] as? String ?? ""
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(name + ((clients[i]["self"] as? Bool) == true ? " (вы)" : ""))
+                            Text(clients[i]["ip"] as? String ?? "").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Ссылка") { call { UIPasteboard.general.string = try link(name) } }
+                    }
+                    .swipeActions {
+                        if (clients[i]["self"] as? Bool) != true {
+                            Button("Удалить", role: .destructive) { call { try remove(name) } }
+                        }
+                    }
+                }
+            } footer: {
+                if let message { Text(message) }
+            }
+            Section("Новый клиент") {
+                TextField("Имя", text: $newName).textInputAutocapitalization(.never)
+                Button("Добавить и скопировать ссылку") {
+                    let name = newName
+                    call { UIPasteboard.general.string = try add(name) }
+                }.disabled(newName.isEmpty || loading)
+            }
+        }
+        .navigationTitle("Клиенты FreeTurn")
+        .overlay { if loading { ProgressView() } }
+        .task { call {} }
+    }
+
+    private var json: String { DeployStore.json(server) }
+
+    private func link(_ name: String) throws -> String {
+        var error: NSError?
+        let value = RliosFreeturnClientLink(json, name, &error)
+        if let error { throw error }
+        return value
+    }
+
+    private func add(_ name: String) throws -> String {
+        var error: NSError?
+        let value = RliosFreeturnAddClient(json, name, &error)
+        if let error { throw error }
+        return value
+    }
+
+    private func remove(_ name: String) throws {
+        var error: NSError?
+        _ = RliosFreeturnRemoveClient(json, name, &error)
+        if let error { throw error }
+    }
+
+    /// Runs an SSH call off the main thread, then reloads the list.
+    private func call(_ action: @escaping () throws -> Void) {
+        loading = true
+        let json = self.json
+        Task.detached {
+            var text: String?
+            var list: [[String: Any]] = []
+            do {
+                try action()
+                var error: NSError?
+                let raw = RliosFreeturnClients(json, &error)
+                if let error { throw error }
+                list = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [[String: Any]] ?? []
+            } catch {
+                text = error.localizedDescription
+            }
+            let result = list, note = text
+            await MainActor.run {
+                clients = result
+                message = note
+                loading = false
+            }
+        }
+    }
+}

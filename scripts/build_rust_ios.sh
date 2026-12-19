@@ -15,6 +15,8 @@ TOOLCHAIN=1.97.1
 RAWLINE_PIN=b3c41af93e74cb7fc1689730e624f44ae1555e68
 WORK=$(mktemp -d "${RUNNER_TEMP:-/tmp}/rlrust.XXXXXX")
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
+# Host tools some C dependencies build first (LuaJIT's buildvm for CSQTTR) ask for it.
+export MACOSX_DEPLOYMENT_TARGET=11.0
 
 fetch() { # <dir> <url> <commit>
   git init -q "$1"

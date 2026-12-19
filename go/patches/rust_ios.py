@@ -71,6 +71,9 @@ pub extern "C" fn {symbol}() -> i32 {{
 
     logging = client / "logging.rs"
     text = logging.read_text(encoding="utf-8")
+    # Logger::flush exists for the tests only; the library flushes where the program shut the logger down.
+    text = once(text, "    #[cfg(test)]\n    fn flush(&self, timeout: Duration) -> bool {",
+                "    fn flush(&self, timeout: Duration) -> bool {", "csqtt logging flush")
     text = once(text, "pub fn shutdown(timeout: Duration) -> bool {",
                 "pub fn rlios_flush(timeout: Duration) -> bool {\n    LOGGER.flush(timeout)\n}\n\n"
                 "pub fn shutdown(timeout: Duration) -> bool {", "csqtt logging")
