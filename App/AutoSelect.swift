@@ -28,10 +28,11 @@ final class AutoSelectModel: ObservableObject {
         do {
             let (data, _) = try await URLSession.shared.data(for: CoreAPI.request("/proxies", secret: secret))
             guard let proxies = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["proxies"] as? [String: [String: Any]],
-                  let (tag, entry) = proxies.first(where: { ($0.value["type"] as? String)?.lowercased() == "urltest" }) else {
+                  let found = proxies.first(where: { ($0.value["type"] as? String)?.lowercased() == "urltest" }) else {
                 error = String(localized: "Группа автовыбора не запущена")
                 return
             }
+            let tag = found.key, entry = found.value
             group = tag
             let names = Self.names(profile)
             func name(_ member: String) -> String {
