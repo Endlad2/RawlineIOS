@@ -454,12 +454,12 @@ struct ProfileEditorView: View {
                         .autocorrectionDisabled()
                         .frame(minHeight: 320)
                 } header: {
-                    Text("Outbound sing-box или Xray (JSON)")
+                    Text("Outbound sing-box или Xray, либо полный конфиг sing-box (JSON)")
                 } footer: {
                     if let error {
                         Text(error).foregroundStyle(.red)
                     } else {
-                        Text("Поддерживаются все типы ядра: vless, vmess, trojan, shadowsocks, hysteria2, tuic, wireguard, ssh, dnstt, masterdns, masque и другие. Объект с \"protocol\" — outbound Xray.")
+                        Text("Поддерживаются все типы ядра: vless, vmess, trojan, shadowsocks, hysteria2, tuic, wireguard, ssh, dnstt, masterdns, masque и другие. Объект с \"protocol\" — outbound Xray. Объект с \"outbounds\" и \"inbounds\"/\"route\" — полный конфиг: он запускается как есть, без портов и файлов, со своим TUN.")
                     }
                 }
             }

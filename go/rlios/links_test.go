@@ -395,3 +395,30 @@ func TestOlcRTCTokenJSON(t *testing.T) {
 		t.Fatal(ps, err)
 	}
 }
+
+func TestFullConfig(t *testing.T) {
+	cfg := `{"log":{"output":"/tmp/x"},"inbounds":[{"type":"mixed","listen":"0.0.0.0","listen_port":1080},{"type":"tun","interface_name":"utun9"}],
+		"outbounds":[{"type":"direct","tag":"d"}],"route":{"final":"d"},"services":[{"type":"ssm-api"}],"experimental":{"clash_api":{"external_controller":"0.0.0.0:9090"},"cache_file":{"enabled":true,"path":"/etc/x"}}}`
+	js, err := ProfileFromEditor("Мой", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p Profile
+	_ = json.Unmarshal([]byte(js), &p)
+	run, err := BuildConfig(p, DefaultSettings())
+	if err != nil || p.Type != "fullconfig" {
+		t.Fatal(p, err)
+	}
+	c := run.Core
+	if in := c["inbounds"].([]any); len(in) != 1 || in[0].(map[string]any)["interface_name"] != nil {
+		t.Fatal(in)
+	}
+	if c["log"].(map[string]any)["output"] != nil || c["experimental"].(map[string]any)["clash_api"] != nil ||
+		c["experimental"].(map[string]any)["cache_file"].(map[string]any)["path"] != "cache.db" ||
+		c["services"].([]any)[0].(map[string]any)["type"] != "oom-killer" || c["route"].(map[string]any)["auto_detect_interface"] != true {
+		t.Fatal(c)
+	}
+	if _, err := NewGroup("chain", "", []Profile{p, p}); err == nil {
+		t.Fatal("full config accepted in a chain")
+	}
+}

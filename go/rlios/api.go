@@ -58,6 +58,8 @@ func EditableJSON(profileJSON string) (string, error) {
 		return "", errors.New("groups are edited by building a new one")
 	case profile.Carrier != nil:
 		return "", errors.New("native transports are edited through their link")
+	case profile.Config != nil:
+		obj = profile.Config
 	case profile.Xray != nil:
 		obj = profile.Xray
 	case profile.Outbound != nil:
@@ -76,6 +78,12 @@ func ProfileFromEditor(name, editedJSON string) (string, error) {
 	var probe map[string]any
 	if err := json.Unmarshal([]byte(editedJSON), &probe); err != nil {
 		return "", errors.New("JSON: " + err.Error())
+	}
+	if isFullConfig(probe) {
+		p := Profile{Name: firstNonEmpty(name, "Полный конфиг"), Type: typeFullConfig, Config: probe, Supported: true,
+			Note: "sing-box"}
+		b, err := json.Marshal(p)
+		return string(b), err
 	}
 	profiles, err := parseJSON(editedJSON)
 	if err != nil {

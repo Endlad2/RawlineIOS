@@ -1,0 +1,123 @@
+package rlios
+
+import (
+	"encoding/json"
+	"errors"
+	"strconv"
+)
+
+// A sing-box full config (RawlineMobile's Custom "fullconfig"): the whole core config of a profile, run as
+// written except for what would open a port on the device or write a file (custom.cpp
+// stripSingBoxExposure). The tunnel's own TUN inbound, a DNS server and the memory guard are added when
+// missing, as ConfigGenerator.buildLeased does in VPN mode.
+
+const typeFullConfig = "fullconfig"
+
+// isFullConfig: an object with outbounds and inbounds, route or dns is a whole config, not one outbound.
+func isFullConfig(obj map[string]any) bool {
+	if _, ok := obj["outbounds"].([]any); !ok {
+		return false
+	}
+	for _, k := range []string{"inbounds", "route", "dns"} {
+		if _, ok := obj[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// localInbound: what stays reachable only from this device's own stack.
+func localInbound(in map[string]any) bool {
+	return in["type"] == "tun"
+}
+
+func fullConfigRun(p Profile, settings Settings) (RunConfig, error) {
+	if p.Config == nil {
+		return RunConfig{}, errors.New("full config: empty")
+	}
+	raw, err := json.Marshal(p.Config)
+	if err != nil {
+		return RunConfig{}, err
+	}
+	var core map[string]any
+	if err := json.Unmarshal(raw, &core); err != nil {
+		return RunConfig{}, err
+	}
+	var inbounds []any
+	haveTun := false
+	if list, ok := core["inbounds"].([]any); ok {
+		for _, item := range list {
+			if in, ok := item.(map[string]any); ok && localInbound(in) {
+				// The extension hands its own utun to the core: one TUN, no interface name.
+				if haveTun {
+					continue
+				}
+				delete(in, "interface_name")
+				haveTun = true
+				inbounds = append(inbounds, in)
+			}
+		}
+	}
+	if !haveTun {
+		address := []string{"172.19.0.1/30"}
+		if settings.IPv6 {
+			address = append(address, "fdfe:dcba:9876::1/126")
+		}
+		tun := map[string]any{"type": "tun", "tag": "tun-in", "address": address, "auto_route": true}
+		if settings.MTU > 0 {
+			tun["mtu"] = settings.MTU
+		}
+		inbounds = append([]any{tun}, inbounds...)
+	}
+	core["inbounds"] = inbounds
+	dns, _ := core["dns"].(map[string]any)
+	if dns == nil {
+		dns = map[string]any{}
+	}
+	if servers, _ := dns["servers"].([]any); len(servers) == 0 {
+		dns["servers"] = []any{map[string]any{"type": "udp", "tag": tagDNSDirect, "server": "1.1.1.1"}}
+	}
+	core["dns"] = dns
+	route, _ := core["route"].(map[string]any)
+	if route == nil {
+		route = map[string]any{}
+	}
+	route["auto_detect_interface"] = true
+	if _, ok := route["default_domain_resolver"]; !ok {
+		if s, ok := dns["servers"].([]any)[0].(map[string]any); ok && str(s["tag"]) != "" {
+			route["default_domain_resolver"] = map[string]any{"server": s["tag"]}
+		}
+	}
+	core["route"] = route
+	// Ports and files: services and certificate providers listen; log output, the cache file and the
+	// debug listener write or open. The memory guard is the extension's own.
+	core["services"] = []any{map[string]any{"type": "oom-killer", "tag": "oom-killer"}}
+	delete(core, "certificate_providers")
+	if log, ok := core["log"].(map[string]any); ok {
+		delete(log, "output")
+	}
+	if exp, ok := core["experimental"].(map[string]any); ok {
+		delete(exp, "clash_api")
+		if api, ok := exp["v2ray_api"].(map[string]any); ok && str(api["listen"]) != "" {
+			delete(exp, "v2ray_api")
+		}
+		if dbg, ok := exp["debug"].(map[string]any); ok {
+			delete(dbg, "listen")
+		}
+		if cache, ok := exp["cache_file"].(map[string]any); ok {
+			cache["path"] = "cache.db"
+		}
+		if settings.Stats && settings.APISecret != "" {
+			exp["clash_api"] = map[string]any{"external_controller": "127.0.0.1:" + itoa(StatsAPIPort), "secret": settings.APISecret}
+		}
+	}
+	if list, ok := core["network_namespaces"].([]any); ok {
+		for _, item := range list {
+			if ns, ok := item.(map[string]any); ok {
+				delete(ns, "pid_file")
+			}
+		}
+	}
+	return RunConfig{Core: core}, nil
+}
+func itoa(n int) string { return strconv.Itoa(n) }

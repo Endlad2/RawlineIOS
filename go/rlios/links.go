@@ -36,6 +36,9 @@ type Profile struct {
 	// TCPOnly: the transport's SOCKS bridge carries TCP alone (no UDP ASSOCIATE).
 	TCPOnly bool `json:"tcp_only,omitempty"`
 
+	// Config: the whole sing-box config of a "fullconfig" profile (fullconfig.go).
+	Config map[string]any `json:"config,omitempty"`
+
 	// Account: the profile runs on a bound account ("vk"), which the app adds when it connects.
 	Account string `json:"account,omitempty"`
 

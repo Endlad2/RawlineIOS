@@ -181,6 +181,9 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		settings.RemoteDNS = d.RemoteDNS
 	}
 
+	if profile.Type == typeFullConfig {
+		return fullConfigRun(profile, settings)
+	}
 	var run RunConfig
 	var set proxySet
 	if err := set.add(profile, tagProxy, ""); err != nil {
