@@ -37,6 +37,7 @@ struct WdttPlusAdminView: View {
                 NavigationLink("Резервные копии") { WdttPlusBackupsView(server: server) }
             }
         }
+        .mobileForm()
         .navigationTitle("WDTT Plus")
         .overlay { if loading { ProgressView() } }
         .refreshable { call {} }
@@ -190,6 +191,7 @@ struct WdttPlusSettingsView: View {
                 }.disabled(working)
             } footer: { if let message { Text(message) } }
         }
+        .mobileForm()
         .navigationTitle("Настройки сервера")
         .onAppear {
             dns = (info["dns"] as? String) ?? ((info["dns"] as? [String])?.joined(separator: ",") ?? "")
@@ -238,6 +240,7 @@ struct WdttPlusBackupsView: View {
                 if let message { Text(message) }
             }
         }
+        .mobileForm()
         .navigationTitle("Резервные копии")
         .overlay { if working { ProgressView() } }
         .disabled(working)

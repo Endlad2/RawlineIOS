@@ -47,6 +47,7 @@ struct ServerTestsView: View {
                     ForEach(model.ipInfo, id: \.self) { Text($0).font(.caption) }
                 }
             }
+            .mobileForm()
             .navigationTitle(profile.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

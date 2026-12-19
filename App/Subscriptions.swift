@@ -68,6 +68,7 @@ struct SubscriptionView: View {
                 }
             }
         }
+        .mobileForm()
         .navigationTitle(sub.name)
         .onDisappear(perform: save)
     }

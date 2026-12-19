@@ -194,6 +194,7 @@ struct WebDAVView: View {
                 Section { Text(status).font(.footnote) }
             }
         }
+        .mobileForm()
         .disabled(busy)
         .navigationTitle("WebDAV")
         .onDisappear(perform: persist)

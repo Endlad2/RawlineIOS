@@ -21,6 +21,7 @@ struct HashCheckView: View {
                 }
                 if let error = model.error { Text(error).foregroundStyle(.red) }
             }
+            .mobileForm()
             .navigationTitle("Проверка хешей")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

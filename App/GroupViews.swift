@@ -60,6 +60,7 @@ struct GroupBuilderView: View {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
+            .mobileForm()
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Новая группа")
             .navigationBarTitleDisplayMode(.inline)

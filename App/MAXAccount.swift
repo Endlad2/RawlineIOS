@@ -132,6 +132,7 @@ struct MAXAccountView: View {
                 Text("До девяти аккаунтов. Войдите в web.max.ru и откройте группу, в которой туннель будет создавать звонок. Сохраняются только токен веб-клиента, номер группы и устройство сессии — в связке ключей этого iPhone. Профиль MRTT работает на первом аккаунте, если в его меню не выбран другой.")
             }
         }
+        .mobileForm()
         .navigationTitle("Аккаунты MAX")
         .alert("Риск блокировки аккаунта", isPresented: Binding(get: { pendingSlot != nil }, set: { if !$0 { pendingSlot = nil } })) {
             Button("Продолжить", role: .destructive) { riskAccepted = true; signingInSlot = pendingSlot; pendingSlot = nil }

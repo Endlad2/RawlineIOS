@@ -29,6 +29,7 @@ struct MRTTSubscriptionsView: View {
             }
             Section { Button("Новая подписка") { creating = true } }
         }
+        .mobileForm()
         .navigationTitle("Подписки MRTT")
         .overlay { if loading { ProgressView() } }
         .refreshable { await load() }
@@ -110,6 +111,7 @@ struct MRTTSubscriptionCreateView: View {
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }
+        .mobileForm()
         .navigationTitle("Новая подписка")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

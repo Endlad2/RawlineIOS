@@ -76,6 +76,7 @@ struct OpenConnectAuthView: View {
                     }
                 }
             }
+            .mobileForm()
             .navigationTitle("Вход OpenConnect")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

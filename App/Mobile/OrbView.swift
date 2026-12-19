@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// RawlineMobile's connect button (MobileOrbArtwork): a disc whose edge is a slow wave, stronger once connected,
@@ -52,9 +53,10 @@ struct OrbView: View {
         var edge = Path()
         let steps = 144
         for step in 0...steps {
-            let theta = Double(step) * 2 * .pi / Double(steps)
-            let swell = 1 + m.wave * 0.06 * sin(8 * theta + m.phase * 8) + m.wave * 0.02 * sin(3 * theta - m.phase * 3)
-            let p = CGPoint(x: cx + base * swell * cos(theta), y: cy + base * swell * sin(theta))
+            let theta = Double(step) * 2 * Double.pi / Double(steps)
+            let swell: Double = 1 + m.wave * 0.06 * sin(8 * theta + m.phase * 8) + m.wave * 0.02 * sin(3 * theta - m.phase * 3)
+            let r = base * CGFloat(swell)
+            let p = CGPoint(x: cx + r * CGFloat(Foundation.cos(theta)), y: cy + r * CGFloat(Foundation.sin(theta)))
             if step == 0 { edge.move(to: p) } else { edge.addLine(to: p) }
         }
         edge.closeSubpath()
@@ -65,10 +67,10 @@ struct OrbView: View {
                                  : [Color(white: 1, opacity: 60 / 255 * bodyAlpha), Color(white: 1, opacity: 16 / 255 * bodyAlpha)]),
             center: CGPoint(x: cx, y: cy + base * 0.62), startRadius: 0, endRadius: base * 1.5))
         // The bright patch high on the left.
-        let light = 241.0 * .pi / 180
+        let light: Double = 241.0 * Double.pi / 180
         canvas.fill(edge, with: .radialGradient(
             Gradient(colors: [Color(white: 1, opacity: (day ? 200 : 60) / 255), .clear]),
-            center: CGPoint(x: cx + base * 0.7 * cos(light), y: cy + base * 0.7 * sin(light)), startRadius: 0, endRadius: base * 0.8))
+            center: CGPoint(x: cx + base * 0.7 * CGFloat(Foundation.cos(light)), y: cy + base * 0.7 * CGFloat(Foundation.sin(light))), startRadius: 0, endRadius: base * 0.8))
         // The caustic glow low in the body.
         let causticAlpha = day ? 22.0 / 255 : 80.0 / 255 * (108 + 147 * m.lit) / 255
         canvas.fill(edge, with: .radialGradient(

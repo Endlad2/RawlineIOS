@@ -291,6 +291,7 @@ struct VKAccountView: View {
                 }
             }
         }
+        .mobileForm()
         .navigationTitle(account.title)
         .sheet(isPresented: $signingIn) { VKLoginView(account: account) }
     }
@@ -318,6 +319,7 @@ struct VKAccountsView: View {
                 Text("До девяти аккаунтов VK, как в лаборатории аккаунтов Rawline. Профиль работает на первом привязанном, если в его меню не выбран другой.")
             }
         }
+        .mobileForm()
         .navigationTitle("Аккаунты VK")
         .onAppear { refresh += 1 }
         .id(refresh)

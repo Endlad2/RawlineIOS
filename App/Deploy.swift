@@ -74,6 +74,7 @@ struct DeployListView: View {
                 reload()
             }
         }
+        .mobileForm()
         .navigationTitle("Мои серверы")
         .toolbar {
             Menu {
@@ -194,6 +195,7 @@ struct DeployEditorView: View {
                 if let message { Text(message).foregroundStyle(.red) }
             }
         }
+        .mobileForm()
         .navigationTitle(DeployStore.title(kind))
         .confirmationDialog("Удалить сервис с VPS?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Удалить", role: .destructive) { start(uninstall: true) }
@@ -459,6 +461,7 @@ struct FreeturnClientsView: View {
                 }.disabled(newName.isEmpty || loading)
             }
         }
+        .mobileForm()
         .navigationTitle("Клиенты FreeTurn")
         .overlay { if loading { ProgressView() } }
         .task { call {} }
@@ -555,6 +558,7 @@ struct AdminAccessView: View {
                 }.disabled(loading || (!isMRTT && hashes.isEmpty))
             }
         }
+        .mobileForm()
         .navigationTitle("Доступы")
         .overlay { if loading { ProgressView() } }
         .refreshable { call {} }

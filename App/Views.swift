@@ -113,6 +113,7 @@ struct ProfileEditorView: View {
                     }
                 }
             }
+            .mobileForm()
             .navigationTitle(original == nil ? "Новый профиль" : "Профиль")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -185,6 +186,7 @@ struct RuleSetsView: View {
                 .disabled(!url.lowercased().hasPrefix("https://"))
             }
         }
+        .mobileForm()
         .navigationTitle("Списки правил")
         .toolbar { EditButton() }
     }
