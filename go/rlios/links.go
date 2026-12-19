@@ -30,13 +30,14 @@ type Profile struct {
 	// Members of a group profile: Type "chain" (traffic enters Members[0] first, leaves the last)
 	// or "urltest" (the core picks the fastest member). See groups.go.
 	Members []Profile `json:"members,omitempty"`
+	// Carrier is a native transport's bridge config (Type names the transport); see carrier.go.
+	Carrier map[string]any `json:"carrier,omitempty"`
 }
 
 // Schemes RawlineMobile imports that run through a native client process on Android. On iOS each
 // one must become an in-process library first (PORTING.md, stage 3+).
 var nativeSchemes = map[string]string{
 	"mrtt":      "mrtt",
-	"qwdtt":     "qwdtt",
 	"csqtt":     "csqtt",
 	"wdttplus":  "wdttplus",
 	"wdtt":      "wdttplus",
@@ -105,6 +106,9 @@ func ParseText(text string) ([]Profile, error) {
 
 // ParseLink parses one share link.
 func ParseLink(link string) (Profile, error) {
+	if len(link) > 13 && strings.EqualFold(link[:13], "qwdtt:config?") {
+		link = "qwdtt://config?" + link[13:]
+	}
 	scheme, _, ok := strings.Cut(link, "://")
 	if !ok {
 		return Profile{}, fmt.Errorf("not a link: %.32s", link)
@@ -151,6 +155,8 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseSSH(link)
 	case "tt":
 		p, err = parseTrustTunnel(link)
+	case "qwdtt":
+		p, err = parseQwdtt(link)
 	case "dnst":
 		p, err = parseDnst(link)
 	case "masque":
@@ -170,6 +176,10 @@ func ParseLink(link string) (Profile, error) {
 	}
 	p.Link = link
 	p.Supported = true
+	if p.Carrier != nil && !carrierLinked(p.Type) {
+		p.Supported = false
+		p.Note = "native transport: not linked into this build"
+	}
 	if p.Name == "" {
 		if p.Outbound != nil {
 			p.Name = fmt.Sprintf("%s %v:%v", p.Type, p.Outbound["server"], p.Outbound["server_port"])

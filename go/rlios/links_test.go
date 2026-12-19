@@ -144,7 +144,7 @@ func TestWireGuardAndAmnezia(t *testing.T) {
 }
 
 func TestNativeSchemesKeptForLaterStages(t *testing.T) {
-	for _, link := range []string{"mrtt://abc#m", "freeturn://x", "qwdtt://y", "csqtt://z", "olcrtc://o", "openflux://f", "slipnet://s", "cottendns://c", "soar://s"} {
+	for _, link := range []string{"mrtt://abc#m", "freeturn://x", "csqtt://z", "olcrtc://o", "openflux://f", "slipnet://s", "cottendns://c", "soar://s"} {
 		p := mustParse(t, link)
 		if !p.Native || p.Supported {
 			t.Fatalf("%s: %+v", link, p)

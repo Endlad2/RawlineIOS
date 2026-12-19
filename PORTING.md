@@ -112,7 +112,7 @@
 
 | Транспорт | Android | Язык / исходник | iOS: план | Этап |
 |---|---|---|---|---|
-| qWDTT | `Qwdtt.kt`, `libqwdtt.so`, `scripts/prepare_android_qwdtt.py`, `bg/carrier/*` | Go, Rawline `qwdtt/` | библиотека из `qwdtt/` (bridge_socks.go уже даёт SOCKS) | 3 |
+| qWDTT | `Qwdtt.kt`, `libqwdtt.so`, `scripts/prepare_android_qwdtt.py`, `bg/carrier/*` | Go, Rawline `qwdtt/` | ✅ этап 4: `qwdtt/` в процессе (`RawlineCore/carriers/qwdtt`, `go/patches/patch_qwdtt_ios.py`), ссылки `qwdtt://config`, капча VK в WebView; ждёт проверки на устройстве | 4 |
 | MRTT | `Mrtt.kt`, `libmrtt.so`, `scripts/build_mrtt.sh` | Go, ttrroyy/MRTT `go_client` | библиотека `go_client` (воркеры, liveness, VK Teams/MAX) | 3 |
 | CSQTT (+compat, rebirth, CSQTTR) | `Csqtt.kt`, `libcsqtt_*.so`, `libcsqttr.so`, `bg/carrier/CsqttEpoch.kt` | Go (csqtt-rebirth) + Rust (rust-client, CSQTTR) | Go-часть в фреймворк, Rust — staticlib `aarch64-apple-ios` | 3–4 |
 | WDTT Plus (TARVIS) | `WdttPlus.kt`, `libwdttplus.so`, `bg/carrier/WdttPlus*.kt` | Go, Ivan4537/WDTT-Plus + `core-patches/carrier-socks/wdttplus` | библиотека + патчи netstack/source-port | 3 |
@@ -124,7 +124,11 @@
 | SSTP | `Sstp.kt`, `libsstp.so`, `carriers/sstp` | Go (свой PPP/SSTP стек) | библиотека (SOCKS уже есть: `socks5.go`) | 3 |
 | AIVPN | `Aivpn.kt`, `libaivpn.so` | Rust | staticlib | 5 |
 | S3 Bypass | `S3Bypass.kt`, `libs3bypass.so` | Go, Xray-core-fedarisha | вариант Xray в одном runtime конфликтует с основным Xray — нужен отдельный пакет-фасад или общий форк | 5 |
-| VK call hash / ссылки звонков | `VkCallHash.kt` | Kotlin | перенести в Go `rlios` | 3 |
+| VK call hash / ссылки звонков | `VkCallHash.kt` | Kotlin | ✅ `stripVKHash` в `rlios/links_native.go` | 4 |
+
+Мосты MRTT, WDTT Plus и CSQTT в `qwdtt/` запускают отдельные бинарники (`exec.Command`): в расширении iOS
+процессов нет, поэтому их транспорты (ttrroyy/MRTT `go_client`, WDTT-Plus, csqtt-rebirth) нужно сначала
+перенести в процесс, как qWDTT; одного моста для них мало.
 
 ### 3.3 VK / VK Teams / MAX: учётные записи и TURN-креды
 
@@ -196,16 +200,27 @@
    `RegisterCarrier`, вход VK/MAX, капча, TURN-аккаунты. Замер памяти на каждом.
 4. **Остальные транспорты.** olcRTC, OpenFlux, DNS-туннели (dnstun, MasterDNS, CottenDNS, Soar), SlipStream и
    CSQTT Rust (staticlib), NaïveProxy (cronet для iOS).
+   Сделано в этапе 4: механизм carrier в туннеле (`rlios/carrier.go`): нативный транспорт стартует горутинами
+   до ядра, получает loopback-порты и SOCKS-учётку на запуск, останавливается вместе с туннелем. Первый
+   транспорт — qWDTT из Rawline `qwdtt/` (тот же коммит, что ядро): `package main` превращается в библиотеку
+   (`Run(args, stdin, stdout)`, `os.Exit`/`log.Fatal` → ошибка, а не падение расширения), модули
+   добавляются в go.mod ядра по закреплённым версиям qwdtt (общие остаются как в ядре). В расширении не
+   больше 18 воркеров (память). Капча VK: строка `CAPTCHA_SOLVE|` из транспорта → приложение показывает
+   WebView (тот же перехват `success_token`, что `MobileCaptchaController`) → `CAPTCHA_RESULT|`; домены VK
+   на это время идут напрямую. CI проверяет конфиг qWDTT ядром и запуск qwdtt в процессе (`go/qwdttcheck`).
+   Дальше (4b): MRTT/WDTT Plus/CSQTT/FreeTurn/SSTP/olcRTC/OpenFlux тем же способом, пинг нативных профилей,
+   уведомление о капче, когда приложение в фоне.
 5. **Остальное.** Деплой по SSH, Account Lab, бэкап/WebDAV, виджеты/Shortcuts, AIVPN, S3 Bypass, SQLite,
    локализация, TestFlight.
 
 ## 6. Как добавить нативный транспорт
 
 1. Закрепить исходник (коммит + sha256 бандла) как в RawlineMobile `transport-sources.lock.json`.
-2. В `scripts/prepare_core_ios.sh` положить пакет в `RawlineCore/rlios/<name>` (или `go get` по коммиту) и
-   файл `go/rlios/carrier_<name>.go` с `func init() { RegisterCarrier("<name>", ...) }`.
-3. Запуск — горутина, слушающая `127.0.0.1:0`; `Start` возвращает адрес; config builder ставит
-   `socks`-outbound на него (как `CarrierPlan.outbound()` на Android).
-4. Ничего не писать в stdout/stderr как протокол обмена (на Android часть транспортов общается с приложением
-   через stdout процесса) — заменить на Go-каналы/колбэки `TunnelHost`.
+2. В `scripts/prepare_core_ios.sh` положить пакет в `RawlineCore/carriers/<name>` (образец —
+   `go/patches/patch_qwdtt_ios.py`: `package main` → библиотека с `Run`, stdin/stdout → `io.Reader`/`io.Writer`)
+   и слить его go.mod (`go/patches/merge_gomod.py`); файл `go/rlios/carrier_<name>_core.go` с
+   `func init() { RegisterCarrier("<name>", ...) }`, а ссылка разбирается в `Profile.Carrier`.
+3. `Carrier.Start` получает `CarrierSpec.PrivateConfig()` — тот же JSON, что `privateConfig()` на Android, с
+   портами этого запуска; config builder уже поставил `socks`-outbound на `SOCKSPort`.
+4. Строки протокола (`CAPTCHA_SOLVE|`…) идут в колбэк `log` Start; ответы — `Carrier.Send`.
 5. Замерить пик памяти расширения в Instruments; бюджет на транспорт — ≤ 15 МБ сверх ядра.

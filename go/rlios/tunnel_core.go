@@ -3,8 +3,10 @@
 package rlios
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"runtime"
 	"runtime/debug"
@@ -58,6 +60,8 @@ type Tunnel struct {
 	host     TunnelHost
 	access   sync.Mutex
 	instance *mobile.Instance
+	carriers []Carrier
+	captcha  string
 
 	ifaceAccess sync.Mutex
 	listener    mobile.InterfaceUpdateListener
@@ -98,16 +102,21 @@ func (t *Tunnel) Start(runConfig string) error {
 	if t.instance != nil {
 		return errors.New("already started")
 	}
-	options, err := startOptions(runConfig)
+	options, carriers, err := startOptions(runConfig)
 	if err != nil {
+		return err
+	}
+	if err := t.startCarriers(carriers); err != nil {
 		return err
 	}
 	instance, err := mobile.NewInstance(&platform{t}, options)
 	if err != nil {
+		t.stopCarriers()
 		return err
 	}
 	if err := instance.Start(); err != nil {
 		_ = instance.Close()
+		t.stopCarriers()
 		return err
 	}
 	t.instance = instance
@@ -116,22 +125,22 @@ func (t *Tunnel) Start(runConfig string) error {
 
 const xrayIdleSeconds = 300
 
-func startOptions(runConfig string) (*mobile.StartOptions, error) {
+func startOptions(runConfig string) (*mobile.StartOptions, []CarrierSpec, error) {
 	var run RunConfig
 	if err := json.Unmarshal([]byte(runConfig), &run); err != nil {
-		return nil, errors.New("run config: " + err.Error())
+		return nil, nil, errors.New("run config: " + err.Error())
 	}
 	if run.Core == nil {
-		return nil, errors.New("run config has no core config")
+		return nil, nil, errors.New("run config has no core config")
 	}
 	options := &mobile.StartOptions{}
+	if err := run.AssignBridgePorts(freeLoopbackPort); err != nil {
+		return nil, nil, err
+	}
 	if run.Xray != nil {
-		if err := run.AssignBridgePorts(freeLoopbackPort); err != nil {
-			return nil, err
-		}
 		xray, err := json.Marshal(run.Xray)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		options.NeedXray = true
 		options.XrayConfig = string(xray)
@@ -141,10 +150,79 @@ func startOptions(runConfig string) (*mobile.StartOptions, error) {
 	}
 	core, err := json.Marshal(run.Core)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	options.CoreConfig = string(core)
-	return options, nil
+	return options, run.Carriers, nil
+}
+
+// startCarriers starts the run's native transports before the core that dials them.
+func (t *Tunnel) startCarriers(specs []CarrierSpec) error {
+	for _, spec := range specs {
+		c, err := newCarrier(spec.Kind)
+		if err != nil {
+			t.stopCarriers()
+			return err
+		}
+		kind := spec.Kind
+		if err := c.Start(context.Background(), spec, func(line string) { t.carrierLine(kind, line) }); err != nil {
+			t.stopCarriers()
+			return fmt.Errorf("%s: %w", kind, err)
+		}
+		t.carriers = append(t.carriers, c)
+	}
+	return nil
+}
+
+func (t *Tunnel) stopCarriers() {
+	for _, c := range t.carriers {
+		if err := c.Close(); err != nil {
+			t.host.WriteLog(3, err.Error())
+		}
+	}
+	t.carriers = nil
+	t.ifaceAccess.Lock()
+	t.captcha = ""
+	t.ifaceAccess.Unlock()
+}
+
+// carrierLine handles a transport's output line: a VK captcha request is kept for the app
+// (PendingCaptcha), everything else goes to the log.
+func (t *Tunnel) carrierLine(kind, line string) {
+	if strings.HasPrefix(line, "CAPTCHA_SOLVE|") {
+		t.ifaceAccess.Lock()
+		t.captcha = line
+		t.ifaceAccess.Unlock()
+		t.host.WriteLog(2, kind+": VK asks for a captcha; open Rawline to solve it")
+		return
+	}
+	t.host.WriteLog(2, kind+": "+line)
+}
+
+// PendingCaptcha is the transport's last "CAPTCHA_SOLVE|mode|redirect_uri|session_token" line, or "".
+func (t *Tunnel) PendingCaptcha() string {
+	t.ifaceAccess.Lock()
+	defer t.ifaceAccess.Unlock()
+	return t.captcha
+}
+
+// SubmitCaptcha passes the app's web view result to the transports as CAPTCHA_RESULT|<result>.
+func (t *Tunnel) SubmitCaptcha(result string) error {
+	if strings.ContainsAny(result, "\r\n") {
+		return errors.New("invalid captcha result")
+	}
+	t.access.Lock()
+	defer t.access.Unlock()
+	t.ifaceAccess.Lock()
+	t.captcha = ""
+	t.ifaceAccess.Unlock()
+	var err error
+	for _, c := range t.carriers {
+		if e := c.Send("CAPTCHA_RESULT|" + result); e != nil {
+			err = e
+		}
+	}
+	return err
 }
 
 func freeLoopbackPort() (int, error) {
@@ -159,7 +237,7 @@ func freeLoopbackPort() (int, error) {
 // CheckRunConfig validates both configs of a RunConfig without starting them (the app calls it
 // before handing the config to the extension).
 func CheckRunConfig(runConfig string) error {
-	options, err := startOptions(runConfig)
+	options, _, err := startOptions(runConfig)
 	if err != nil {
 		return err
 	}
@@ -195,6 +273,7 @@ func (t *Tunnel) Stop() error {
 	}
 	err := t.instance.Close()
 	t.instance = nil
+	t.stopCarriers()
 	return err
 }
 

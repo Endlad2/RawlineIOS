@@ -11,6 +11,7 @@ import (
 type proxySet struct {
 	outbounds, endpoints       []any
 	xrayIn, xrayOut, xrayRules []any
+	carriers                   []CarrierSpec
 }
 
 // add puts profile p in the set under tag. detour, when set, is the tag p dials through.
@@ -20,6 +21,16 @@ func (s *proxySet) add(p Profile, tag, detour string) error {
 		return s.addChain(p, tag, detour)
 	case "urltest":
 		return s.addURLTest(p, tag, detour)
+	}
+	if p.Carrier != nil && p.Supported {
+		if detour != "" {
+			return fmt.Errorf("%s: a native transport dials on its own and cannot follow another hop", firstNonEmpty(p.Name, p.Type))
+		}
+		auth := randomAuth()
+		s.carriers = append(s.carriers, CarrierSpec{Kind: p.Type, Tag: tag, Config: copyMap(p.Carrier), User: auth, Pass: auth})
+		s.outbounds = append(s.outbounds, map[string]any{"type": "socks", "tag": tag, "server": "127.0.0.1",
+			"server_port": 0, "version": "5", "username": auth, "password": auth})
+		return nil
 	}
 	if !p.Supported || (p.Outbound == nil && p.Xray == nil) {
 		return fmt.Errorf("%s: %s", firstNonEmpty(p.Name, p.Type), firstNonEmpty(p.Note, "not supported on iOS yet"))

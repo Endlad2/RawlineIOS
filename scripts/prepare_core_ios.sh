@@ -30,6 +30,14 @@ PATCHES="$ROOT/third_party/rawlinemobile/scripts"
 # iOS: UnderNetworkExtension (oom-killer in NE mode, MTU 4064).
 "$PY" "$ROOT/go/patches/patch_core_ios.py" "$CORE"
 
+# Native transports, in process (an extension cannot start the child processes Android uses):
+# Rawline's qwdtt/ (qWDTT, WDTT Plus, CSQTT bridges) becomes RawlineCore/carriers/qwdtt; its modules
+# join RawlineCore's go.mod at qwdtt's pinned versions, shared ones keep RawlineCore's.
+"$PY" "$ROOT/go/patches/patch_qwdtt_ios.py" "$RAWLINE" "$CORE"
+"$PY" "$ROOT/go/patches/merge_gomod.py" "$RAWLINE/qwdtt/go.mod" "$CORE"
+(cd "$CORE" && GOFLAGS=-mod=mod GOOS=ios GOARCH=arm64 CGO_ENABLED=0 go list -deps \
+  -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0,rlios_core ./carriers/qwdtt > /dev/null)
+
 # Same REALITY client overlay as script/build_android.sh.
 (cd "$CORE" && "$PY" ../script/reality_overlay.py --in-place)
 echo "RawlineCore prepared for iOS"

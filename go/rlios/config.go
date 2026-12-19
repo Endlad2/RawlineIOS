@@ -130,6 +130,8 @@ type RunConfig struct {
 	Xray map[string]any `json:"xray,omitempty"`
 	// Xray outbound domain strategy for RawlineCore's Xray DNS through sing-box.
 	XrayDNSStrategy string `json:"xray_dns_strategy,omitempty"`
+	// Native transports the extension starts before the core (carrier.go).
+	Carriers []CarrierSpec `json:"carriers,omitempty"`
 }
 
 // BuildConfig assembles the configs the extension runs for one profile.
@@ -151,6 +153,7 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		run.Xray = x
 		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
 	}
+	run.Carriers = set.carriers
 
 	remoteDNS, err := dnsServer(tagDNSRemote, settings.RemoteDNS, tagProxy)
 	if err != nil {
@@ -175,6 +178,14 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
 	if settings.BypassLAN {
 		rules = append(rules, map[string]any{"ip_is_private": true, "outbound": tagDirect})
+	}
+	if len(set.carriers) > 0 {
+		// A native VK transport may stop for a captcha before its bridge is up; the app's web view
+		// that solves it would otherwise wait on that same bridge.
+		if !settings.Sniff {
+			rules = append(rules, map[string]any{"action": "sniff"})
+		}
+		rules = append(rules, map[string]any{"domain_suffix": vkCaptchaDomains, "outbound": tagDirect})
 	}
 	if len(settings.DirectDomains) > 0 {
 		rules = append(rules, map[string]any{"domain_suffix": settings.DirectDomains, "outbound": tagDirect})
@@ -213,6 +224,9 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	}
 
 	dnsRules := []any{}
+	if len(set.carriers) > 0 {
+		dnsRules = append(dnsRules, map[string]any{"domain_suffix": vkCaptchaDomains, "server": tagDNSDirect})
+	}
 	if len(settings.DirectDomains) > 0 {
 		dnsRules = append(dnsRules, map[string]any{"domain_suffix": settings.DirectDomains, "server": tagDNSDirect})
 	}
@@ -289,6 +303,10 @@ func BuildProbeConfig(profiles []Profile, settings Settings) (RunConfig, map[int
 		var one proxySet
 		if err := one.add(p, ProbeTag(i), ""); err != nil {
 			skipped[i] = err.Error()
+			continue
+		}
+		if len(one.carriers) > 0 {
+			skipped[i] = "native transports are measured while connected (stage 4b)"
 			continue
 		}
 		set.outbounds = append(set.outbounds, one.outbounds...)

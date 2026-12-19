@@ -3,17 +3,35 @@ package rlios
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 )
 
 // Carrier is the in-process replacement for the native client processes RawlineMobile starts
 // (libqwdtt.so, libmrtt.so, libfreeturn.so, ...). An iOS Network Extension cannot spawn processes, so
-// every transport is linked into this one Go framework (one Go runtime per process) and started on a
-// goroutine. Start returns the loopback SOCKS5 address the transport listens on; the config builder
-// then points a sing-box socks outbound at it, exactly like CarrierPlan.outbound() does on Android.
+// every transport is linked into this one Go framework (one Go runtime per process) and started on
+// goroutines. A carrier serves SOCKS5 on the loopback address in its spec; the config builder points
+// a sing-box socks outbound at it, as CarrierPlan does on Android.
 type Carrier interface {
-	Start(ctx context.Context, profile Profile, dataDir string) (socksAddr string, err error)
+	Start(ctx context.Context, spec CarrierSpec, log func(string)) error
+	// Send writes one control line, as RawlineMobile writes to the child's stdin.
+	Send(line string) error
 	Close() error
+}
+
+// CarrierSpec is one native transport of a run config: its private bridge config (the JSON
+// RawlineMobile's privateConfig() writes for the child process) and the SOCKS bridge it serves.
+type CarrierSpec struct {
+	Kind   string         `json:"kind"`
+	Tag    string         `json:"tag"`
+	Config map[string]any `json:"config"`
+	User   string         `json:"user"`
+	Pass   string         `json:"pass"`
+	// Filled by AssignBridgePorts in the process that runs it.
+	SOCKSPort int `json:"socks_port,omitempty"`
+	UDPPort   int `json:"udp_port,omitempty"`
 }
 
 type CarrierFactory func() Carrier
@@ -23,11 +41,18 @@ var (
 	carriers      = map[string]CarrierFactory{}
 )
 
-// RegisterCarrier is called from each transport's init (files carrier_<name>.go, added stage by stage).
+// RegisterCarrier is called from each transport's init (files carrier_<name>_core.go).
 func RegisterCarrier(kind string, factory CarrierFactory) {
 	carrierAccess.Lock()
 	defer carrierAccess.Unlock()
 	carriers[kind] = factory
+}
+
+func carrierLinked(kind string) bool {
+	carrierAccess.Lock()
+	defer carrierAccess.Unlock()
+	_, ok := carriers[kind]
+	return ok
 }
 
 func newCarrier(kind string) (Carrier, error) {
@@ -44,12 +69,26 @@ func newCarrier(kind string) (Carrier, error) {
 func LinkedCarriers() string {
 	carrierAccess.Lock()
 	defer carrierAccess.Unlock()
-	out := ""
+	kinds := make([]string, 0, len(carriers))
 	for kind := range carriers {
-		if out != "" {
-			out += ","
-		}
-		out += kind
+		kinds = append(kinds, kind)
 	}
+	sort.Strings(kinds)
+	return strings.Join(kinds, ",")
+}
+
+// PrivateConfig is the bridge config the transport reads, as RawlineMobile's privateConfig()
+// writes it: the profile's settings plus this launch's loopback ports and SOCKS credentials.
+func (c CarrierSpec) PrivateConfig() map[string]any {
+	out := copyMap(c.Config)
+	out["listen"] = "127.0.0.1:" + strconv.Itoa(c.UDPPort)
+	out["socks"] = "127.0.0.1:" + strconv.Itoa(c.SOCKSPort)
+	out["socks_user"] = c.User
+	out["socks_pass"] = c.Pass
 	return out
 }
+
+// vkCaptchaDomains are the hosts of VK's captcha page and its assets (RawlineMobile's
+// MobileCaptchaController loads the same page).
+var vkCaptchaDomains = []string{"vk.com", "vk.ru", "vk.me", "vkontakte.ru", "vkuser.net", "userapi.com",
+	"vk-cdn.net", "vkuseraudio.net", "mycdn.me", "okcdn.ru"}

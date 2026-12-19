@@ -7,6 +7,7 @@ struct HomeView: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var vpn: VPNController
     @State private var memory: TunnelMemory?
+    @State private var captcha: CaptchaRequest?
 
     var body: some View {
         NavigationStack {
@@ -47,9 +48,20 @@ struct HomeView: View {
             .navigationTitle("Rawline")
             .task(id: vpn.status) {
                 memory = nil
-                while vpn.status == .connected, !Task.isCancelled {
-                    memory = await vpn.memoryStatus()
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                while vpn.isActive, !Task.isCancelled {
+                    if vpn.status == .connected {
+                        memory = await vpn.memoryStatus()
+                    }
+                    if captcha == nil, let url = await vpn.pendingCaptcha() {
+                        captcha = CaptchaRequest(url: url)
+                    }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+            .sheet(item: $captcha) { request in
+                CaptchaView(url: request.url) { result in
+                    captcha = nil
+                    Task { await vpn.submitCaptcha(result) }
                 }
             }
         }

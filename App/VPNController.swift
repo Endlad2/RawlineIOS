@@ -78,6 +78,32 @@ final class VPNController: ObservableObject {
         }
     }
 
+    /// The VK captcha a native transport (qWDTT) waits for: its redirect address, or nil.
+    func pendingCaptcha() async -> URL? {
+        guard let reply = await message("captcha"), !reply.isEmpty else { return nil }
+        let parts = String(decoding: reply, as: UTF8.self).split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count >= 3, parts[0] == "CAPTCHA_SOLVE", let url = URL(string: String(parts[2])),
+              url.scheme == "https" else { return nil }
+        return url
+    }
+
+    /// Hands the web view's success_token (or "error:closed") back to the transport.
+    func submitCaptcha(_ result: String) async {
+        _ = await message("captcha-result:" + result)
+    }
+
+    private func message(_ text: String) async -> Data? {
+        guard status == .connected || status == .connecting || status == .reasserting,
+              let session = manager?.connection as? NETunnelProviderSession else { return nil }
+        return await withCheckedContinuation { continuation in
+            do {
+                try session.sendProviderMessage(Data(text.utf8)) { continuation.resume(returning: $0) }
+            } catch {
+                continuation.resume(returning: nil)
+            }
+        }
+    }
+
     func disconnect() {
         manager?.connection.stopVPNTunnel()
     }

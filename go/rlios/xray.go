@@ -235,11 +235,22 @@ func xrayLogLevel(logLevel string) string {
 // writing it into the Xray socks inbound and the matching sing-box socks outbound (paired by their
 // random credentials).
 func (r *RunConfig) AssignBridgePorts(next func() (int, error)) error {
-	if r.Xray == nil {
-		return nil
-	}
 	byAuth := map[string]int{}
-	ins, _ := r.Xray["inbounds"].([]any)
+	for i := range r.Carriers {
+		c := &r.Carriers[i]
+		var err error
+		if c.SOCKSPort, err = next(); err != nil {
+			return err
+		}
+		if c.UDPPort, err = next(); err != nil {
+			return err
+		}
+		byAuth[c.User] = c.SOCKSPort
+	}
+	var ins []any
+	if r.Xray != nil {
+		ins, _ = r.Xray["inbounds"].([]any)
+	}
 	for _, in := range ins {
 		m := in.(map[string]any)
 		port, err := next()

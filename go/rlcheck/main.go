@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,6 +23,14 @@ import (
 	"RawlineCore/mobile"
 	"RawlineCore/rlios"
 )
+
+// linkedCarrier stands in for a native transport the iOS build links (rlios_core files are darwin
+// only): the config side of a carrier profile is what this check covers.
+type linkedCarrier struct{}
+
+func (linkedCarrier) Start(context.Context, rlios.CarrierSpec, func(string)) error { return nil }
+func (linkedCarrier) Send(string) error                                            { return nil }
+func (linkedCarrier) Close() error                                                 { return nil }
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
@@ -158,6 +167,10 @@ func main() {
 			return rlios.NewGroup("chain", "", []rlios.Profile{parsed[2], parsed[5], parsed[6]})
 		},
 		"urltest": func() (rlios.Profile, error) { return rlios.NewGroup("urltest", "", parsed) },
+		"qwdtt": func() (rlios.Profile, error) {
+			rlios.RegisterCarrier("qwdtt", func() rlios.Carrier { return linkedCarrier{} })
+			return rlios.ParseLink("qwdtt://config?peer=203.0.113.7:56000&pass=pw&hashes=abc,def&mode=wg&workers=27#q")
+		},
 		"openvpn": func() (rlios.Profile, error) {
 			profiles, err := rlios.ParseText(ovpnSample())
 			if err != nil {

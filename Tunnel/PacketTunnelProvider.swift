@@ -57,9 +57,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
-        switch String(decoding: messageData, as: UTF8.self) {
+        let message = String(decoding: messageData, as: UTF8.self)
+        switch message {
         case "memory":
             completionHandler?(tunnel.map { Data($0.memoryStatus().utf8) })
+        case "captcha":
+            // A native VK transport's "CAPTCHA_SOLVE|mode|redirect_uri|session" line, or empty.
+            completionHandler?(tunnel.map { Data($0.pendingCaptcha().utf8) })
+        case _ where message.hasPrefix("captcha-result:"):
+            try? tunnel?.submitCaptcha(String(message.dropFirst("captcha-result:".count)))
+            completionHandler?(nil)
         default:
             completionHandler?(nil)
         }

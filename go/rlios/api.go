@@ -56,6 +56,8 @@ func EditableJSON(profileJSON string) (string, error) {
 	switch {
 	case len(profile.Members) > 0:
 		return "", errors.New("groups are edited by building a new one")
+	case profile.Carrier != nil:
+		return "", errors.New("native transports are edited through their link")
 	case profile.Xray != nil:
 		obj = profile.Xray
 	case profile.Outbound != nil:
