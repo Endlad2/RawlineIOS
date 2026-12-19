@@ -19,7 +19,8 @@ export IPHONEOS_DEPLOYMENT_TARGET=16.0
 export MACOSX_DEPLOYMENT_TARGET=11.0
 # LuaJIT's make runs with -e: its host tools (minilua, buildvm) must be macOS binaries, which
 # IPHONEOS_DEPLOYMENT_TARGET would otherwise turn into iOS ones (killed at launch).
-export HOST_CC="/usr/bin/clang -target arm64-apple-macos11.0"
+# iOS builds LuaJIT without the JIT, so buildvm must generate its tables the same way.
+export HOST_CC="/usr/bin/clang -target arm64-apple-macos11.0 -DLUAJIT_DISABLE_JIT"
 
 fetch() { # <dir> <url> <commit>
   git init -q "$1"
