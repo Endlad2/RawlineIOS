@@ -245,15 +245,18 @@ func parseSSH(link string) (Profile, error) {
 	return Profile{Name: fragmentName(link, ""), Type: "ssh", Outbound: out}, nil
 }
 
-// parseTrustTunnel handles tt://user:pass@host:port?... (the deep-link form tt://?<payload> comes in
-// a later step together with the profile editor).
+// parseTrustTunnel handles tt://user:pass@host:port?... and the official deep link tt://?<payload>.
 func parseTrustTunnel(link string) (Profile, error) {
 	u, err := parseURL(link)
 	if err != nil {
 		return Profile{}, err
 	}
 	if u.Hostname() == "" {
-		return Profile{}, errors.New("TrustTunnel deep links are not supported yet")
+		if _, payload, ok := strings.Cut(link, "?"); ok && payload != "" {
+			payload, _, _ = strings.Cut(payload, "#")
+			return parseTrustTunnelDeepLink(payload)
+		}
+		return Profile{}, errors.New("TrustTunnel: no server")
 	}
 	server, port, err := hostPort(u, 443)
 	if err != nil {

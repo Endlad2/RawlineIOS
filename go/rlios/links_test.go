@@ -322,3 +322,43 @@ func TestS3Bypass(t *testing.T) {
 		t.Fatal(ps, err)
 	}
 }
+
+func TestTrustTunnelDeepLink(t *testing.T) {
+	tlv := func(tag byte, v string) []byte { return append([]byte{tag, byte(len(v))}, v...) }
+	var b []byte
+	for _, part := range [][]byte{tlv(0, "\x01"), tlv(1, "sni.example"), tlv(2, "1.2.3.4:8443"), tlv(2, "5.6.7.8:1"),
+		tlv(5, "u"), tlv(6, "p"), tlv(9, "\x02"), tlv(0x0A, "\x01"), tlv(0x0C, "Мой TT"), tlv(0x30, "skip")} {
+		b = append(b, part...)
+	}
+	p, err := ParseLink("tt://?" + base64.RawURLEncoding.EncodeToString(b))
+	if err != nil || p.Name != "Мой TT" || p.Outbound["server"] != "1.2.3.4" || p.Outbound["server_port"] != 8443 || p.Outbound["quic"] != true ||
+		p.Outbound["tls"].(map[string]any)["fragment"] != true || p.Outbound["tls"].(map[string]any)["server_name"] != "sni.example" {
+		t.Fatal(p, err)
+	}
+	if _, err := ParseLink("tt://?" + base64.RawURLEncoding.EncodeToString(tlv(0, "\x05"))); err == nil {
+		t.Fatal("future version accepted")
+	}
+}
+
+func TestMasterDNSLinks(t *testing.T) {
+	toml := "# client\n[main]\nDOMAINS = [\"T.Example.com.\", \"b.example.com\"]\nDATA_ENCRYPTION_METHOD = 2\nENCRYPTION_KEY = 'k\\ey'\nPROTOCOL_TYPE = \"TCP\"\nMAX_UPLOAD_MTU = 1_200\nMTU_TEST_TIMEOUT = 2.5\nLISTEN_PORT = 1080\n"
+	p, err := ParseLink("masterdns://v1/" + base64.RawURLEncoding.EncodeToString([]byte(toml)) + "#My%20DNS")
+	if err != nil || p.Name != "My DNS" || p.Outbound["encryption_method"] != "chacha20" || p.Outbound["encryption_key"] != `k\ey` ||
+		p.Outbound["mode"] != "tcp" || p.Outbound["domain"].([]string)[0] != "t.example.com" ||
+		p.Outbound["mtu"].(map[string]any)["max_upload"] != 1200 || p.Outbound["mtu"].(map[string]any)["test_timeout"] != "2.5s" {
+		t.Fatal(p, err)
+	}
+	p, err = ParseLink("masterdns://v1?domains=a.example.com;b.example.com&key=xx&enc=5&resolvers=1.1.1.1,8.8.8.8&bal=4&dup=2#Y")
+	if err != nil || p.Outbound["encryption_method"] != "aes-256-gcm" || len(p.Outbound["resolvers"].([]string)) != 2 ||
+		p.Outbound["balancing_strategy"] != "lowest_latency" || p.Outbound["packet_duplication"] != 2 {
+		t.Fatal(p, err)
+	}
+	js := `{"schema":"masterdns.profile","version":1,"profile":{"name":"HN","server":{"domain":"z.example.com","encryptionMethod":3,"encryptionKey":"q"}}}`
+	p, err = ParseLink("masterdns://" + base64.StdEncoding.EncodeToString([]byte(js)))
+	if err != nil || p.Name != "HN" || p.Outbound["encryption_method"] != "aes-128-gcm" {
+		t.Fatal(p, err)
+	}
+	if _, err := ParseLink("masterdns://v1/" + base64.RawURLEncoding.EncodeToString([]byte("DOMAINS = [1, \n"))); err == nil {
+		t.Fatal("broken toml accepted")
+	}
+}

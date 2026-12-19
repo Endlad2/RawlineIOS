@@ -145,3 +145,18 @@ func TestCSQTTHashLines(t *testing.T) {
 		t.Fatal("csqtt hashes")
 	}
 }
+
+func TestWarpAmnezia(t *testing.T) {
+	p, err := WarpProfile("amnezia", WarpIdentity{IPv4: "172.16.0.2/32", PrivateKey: "cHJpdg==", PeerPublicKey: "cHVi",
+		Endpoint: "engage.cloudflareclient.com:2408", Reserved: "1,2,3", AmneziaPackets: []string{"<b 0x01>", "<b 0x02>"}})
+	if err != nil || p.Type != "amneziawg" {
+		t.Fatal(p, err)
+	}
+	awg := p.Outbound["amnezia_wg"].(map[string]any)
+	if awg["jc"] != 4 || awg["h1"] != "1" || awg["i2"] != "<b 0x02>" || awg["i3"] != nil {
+		t.Fatal(awg)
+	}
+	if _, err := WarpProfile("amnezia", WarpIdentity{IPv4: "a", PrivateKey: "k", PeerPublicKey: "p", Endpoint: "e"}); err == nil {
+		t.Fatal("no packets accepted")
+	}
+}

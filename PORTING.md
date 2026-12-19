@@ -17,8 +17,8 @@
 | Нативные транспорты | отдельные бинарники `lib*.so`, запуск как процессов (`bg/carrier/CarrierProcess.kt`), локальный SOCKS | **те же исходники, но как Go/Rust-библиотеки внутри расширения**, локальный SOCKS на loopback, реестр `go/rlios/carrier.go` |
 | Конфиг sing-box | Kotlin (`outbound/config/ConfigGenerator.kt`) | Go (`go/rlios/config.go`), общий для приложения и расширения |
 | Разбор ссылок | Kotlin (`outbound/types/*`, `outbound/link`) | Go (`go/rlios/links.go`) |
-| Хранилище | Room/SQLite | JSON в App Group (`Shared/Models.swift`); перенос на SQLite — этап 5 |
-| IPC приложение ↔ VPN | AIDL (`aidl/`, `bg/SagerConnection.kt`) | файлы App Group + `NETunnelProviderSession.sendProviderMessage` (этап 2) |
+| Хранилище | Room/SQLite | JSON в App Group (`Shared/Models.swift`); SQLite не нужен: база Android-формата собирается только для `.rwlbackup` |
+| IPC приложение ↔ VPN | AIDL (`aidl/`, `bg/SagerConnection.kt`) | файлы App Group + `NETunnelProviderSession.sendProviderMessage` (память, капча, вход OpenConnect) |
 
 ## 2. Ограничения iOS
 
@@ -91,17 +91,17 @@
 | NaïveProxy | `Naive.kt` (cronet-go) | ядро с `with_naive_outbound` на статической библиотеке cronet-go для iOS (её системные фреймворки — в `project.yml`); ссылки `naive+https://`, `naive+quic://` (`links_naive.go`); память cronet в расширении — замер на устройстве | 🟡 |
 | Mieru, Snell, Juicity | `Mieru.kt`, `Snell.kt`, `Juicity.kt` | `links_more.go` | 🟡 |
 | MASQUE | `Masque.kt` | `masque://` → эндпоинт WARP MASQUE (`links_dns.go`) | 🟡 |
-| TrustTunnel | `TrustTunnel.kt` + `scripts/patch_mobile_trusttunnel.py` | патч применяется; `tt://user:pass@host` разбирается, deep link `tt://?…` — этап 2b | 🟡 |
+| TrustTunnel | `TrustTunnel.kt` + `scripts/patch_mobile_trusttunnel.py` | патч применяется; `tt://user:pass@host` разбирается, ⏳ deep link `tt://?…` | 🟡 |
 | WireGuard | `WireGuard.kt` | endpoint `wireguard` | 🟡 |
 | AmneziaWG (jc/jmin/jmax/s1–s4/h1–h4/i1–i5) | `WireGuard.kt` | блок `amnezia_wg` форка | 🟡 |
 | WG-обфускация: wg-obfuscator, Phobos, wgobfs | `scripts/patch_mobile_obfs.py`, `core-patches/obfs` | патч применяется в iOS-сборке; ссылки `phobos://`, WG-конфиг с секцией `[instance]` (`links_wgconf.go`) | 🟡 |
 | OpenVPN | `OpenVpn.kt` | импорт `.ovpn` (`vpnfiles.go`): несколько remote, inline ca/cert/key/tls-auth/tls-crypt(-v2)/secret, логин/пароль; файлы по путям и PKCS#12 отклоняются | 🟡 |
 | OpenConnect | `OpenConnect.kt`, `ui/OpenConnectAuthDialog.kt` | ядро `with_openconnect`; форма входа сервера (логин, пароль, OTP, выбор группы) — `OpenConnectAuthView` через `handleAppMessage`; вход через браузер (SSO) не поддержан | 🟡 |
-| IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | патч применяется; задаётся JSON-редактором, удобная форма — этап 3 | 🟡 |
-| WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | «+» → Cloudflare WARP: WireGuard или MASQUE (`RliosRegisterWarp`, `warp.go`); AmneziaWG-режим и WARP как цепочка — этап 3 | 🟡 |
-| DNSTT / VayDNS (in-core режим) | `Dnstt.kt` | `dnst://` обе формы, бэкенды socks/ssh/shadowsocks/custom, резолверы udp/tcp/tls/https/system; диапазоны адресов и `slipnet://` — этап 3 | 🟡 |
-| MasterDNS (in-core режим) | `MasterDns.kt` | `dnst://…/masterdns/…`; `masterdns://`/`stormdns://` (TOML, yptun) — этап 3 | 🟡 |
-| Custom outbound / полный конфиг sing-box и Xray | `Custom.kt`, `ui/json` | импорт JSON уже есть (`parseJSON`), полный конфиг — этап 2 | 🟡 |
+| IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | патч применяется; задаётся JSON-редактором; ⏳ форма | 🟡 |
+| WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | «+» → Cloudflare WARP: WireGuard или MASQUE (`RliosRegisterWarp`, `warp.go`); ⏳ AmneziaWG-режим и WARP как звено цепочки | 🟡 |
+| DNSTT / VayDNS (in-core режим) | `Dnstt.kt` | `dnst://` обе формы, бэкенды socks/ssh/shadowsocks/custom, резолверы udp/tcp/tls/https/system; `slipnet://` — см. SlipStream; ⏳ диапазоны адресов резолверов | 🟡 |
+| MasterDNS (in-core режим) | `MasterDns.kt` | `dnst://…/masterdns/…`; `stormdns://` есть; ⏳ `masterdns://` (TOML, yptun) | 🟡 |
+| Custom outbound / полный конфиг sing-box и Xray | `Custom.kt`, `ui/json` | импорт outbound'ов из JSON (`parseJSON`); ⏳ запуск полного конфига пользователя как есть | 🟡 |
 | Цепочки (chain / detour) | `Chain.kt` | `groups.go`: хоп за хопом через `detour`, Xray только первым хопом; «+» → «Цепочка или автовыбор» | 🟡 |
 | Автовыбор (urltest) | `AutoSelector.kt` | `groups.go`: outbound `urltest`, проверка раз в 5 мин и только пока туннель используется (`idle_timeout`) | 🟡 |
 | Автоселектор (urltest/свой) | `AutoSelector.kt`, `bg/autoselector/*`, `core/mobile/autoselector.go` | `groups.go` (см. строку выше) | 🟡 |
@@ -114,14 +114,14 @@
 
 | Транспорт | Android | Язык / исходник | iOS: план | Этап |
 |---|---|---|---|---|
-| qWDTT | `Qwdtt.kt`, `libqwdtt.so`, `scripts/prepare_android_qwdtt.py`, `bg/carrier/*` | Go, Rawline `qwdtt/` | ✅ этап 4: `qwdtt/` в процессе (`RawlineCore/carriers/qwdtt`, `go/patches/patch_qwdtt_ios.py`), ссылки `qwdtt://config`, капча VK в WebView; ждёт проверки на устройстве | 4 |
+| qWDTT | `Qwdtt.kt`, `libqwdtt.so`, `scripts/prepare_android_qwdtt.py`, `bg/carrier/*` | Go, Rawline `qwdtt/` | ✅ `qwdtt/` в процессе (`RawlineCore/carriers/qwdtt`, `go/patches/patch_qwdtt_ios.py`), ссылки `qwdtt://config`, капча VK в WebView; ждёт проверки на устройстве | 4 |
 | MRTT (+MDTT) | `Mrtt.kt`, `libmrtt.so`, `scripts/build_mrtt.sh` | Go, ttrroyy/MRTT `go_client` и `mdtt` | ✅ `go_client` + Rawline `script/prepare_mrtt.py` в процессе; ссылки `mrtt://` (AES-GCM); серверная привязка по HTTPS и по MDTT (TURN поверх DNS: клиент MDTT тоже в процессе, вместо `exec` — вызов библиотеки, остановка строкой STOP), свой аккаунт VK (слоты), MAX, VK Teams | 4b |
 | CSQTT (+compat, rebirth, CSQTTR) | `Csqtt.kt`, `libcsqtt_*.so`, `libcsqttr.so`, `bg/carrier/CsqttEpoch.kt` | Rust (rust-client с приватным IPC) | ✅ мост qWDTT в процессе вызывает Rust-клиент из `RlCsqtt`/`RlCsqttCompat`/`RlCsqttr.framework` (`scripts/build_rust_ios.sh`, `go/patches/rust_ios.py`: `process::exit`, выход clap и остановка логгера убраны, точка входа C) на своём потоке, дескрипторы 0–2 — каналы моста, тот же `STOP`; ссылки `csqtt://` (открытые, `connect?v=2`, зашифрованные), без вызовов — Auto JS через аккаунт VK; не больше 10 воркеров | 6 |
 | WDTT Plus (TARVIS) | `WdttPlus.kt`, `libwdttplus.so`, `bg/carrier/WdttPlus*.kt` | Go, Ivan4537/WDTT-Plus + `core-patches/carrier-socks/wdttplus` | ✅ старые ссылки `wdtt://` — на движке qWDTT, как на Android по умолчанию; `wdtt://connect?v=1` — свой клиент TARVIS в процессе (флаги как `privateConfig`, `START_CONFIG|` в stdin; connect-ip-go с патчем под quic-go 0.63), ≤ 18 воркеров. ⛔ источник хешей «аккаунт/авто» | 4b |
 | FreeTurn | `Freeturn.kt`, `libfreeturn.so`, `bg/carrier/FreeTurnRetry.kt` | Go, free-turn-proxy + Rawline `freeturn/` | ✅ в процессе (`go/patches/patch_freeturn_ios.py`); Direct и режим VK (токен привязанного аккаунта VK); в расширении `turn.n`, `streamsPerCred` ≤ 8. VK Teams (`teams: true`) | 4b |
-| olcRTC | `OlcRtc.kt`, `libolcrtc.so`, `carriers/olcrtc` | Go (pion WebRTC) | ✅ в процессе (`go/patches/patch_upstream_ios.py`), ссылки `olcrtc://`, мост только TCP там, где транспорт без UDP; ⛔ MAX и WB Stream DataChannel (нужен токен аккаунта); память pion — замер на устройстве | 4b |
+| olcRTC | `OlcRtc.kt`, `libolcrtc.so`, `carriers/olcrtc` | Go (pion WebRTC) | ✅ в процессе (`go/patches/patch_upstream_ios.py`), ссылки `olcrtc://`, мост только TCP там, где транспорт без UDP; ⏳ MAX и WB Stream DataChannel (аккаунт MAX теперь есть — нужно подключить); память pion — замер на устройстве | 4b |
 | OpenFlux / OpenFluxKey | `OpenFlux.kt`, `OpenFluxKey.kt`, `carriers/openflux*` | Go | ✅ оба в процессе, ссылки `openflux://v1/` и `openflux://import?data=`; проверка Яндекса — WebView с возвратом куки | 4b |
-| DNS-туннели: DNSTT/VayDNS (процесс), MasterDNS/StormDNS, CottenDNS, Soar | `DnsTunnel.kt`, `libdnstun.so`, `libmasterdns.so`, `libcottendns.so`, `libsoar.so`, `carriers/dnstun` | Go | ✅ DNSTT/VayDNS/MasterDNS — исходящие ядра (этап 2b); `stormdns://` (WhiteDNS) → MasterDNS ядра; CottenDNS и Soar в процессе (`cottendns://`, `soar://`) | 4b |
+| DNS-туннели: DNSTT/VayDNS (процесс), MasterDNS/StormDNS, CottenDNS, Soar | `DnsTunnel.kt`, `libdnstun.so`, `libmasterdns.so`, `libcottendns.so`, `libsoar.so`, `carriers/dnstun` | Go | ✅ DNSTT/VayDNS/MasterDNS — исходящие ядра; `stormdns://` (WhiteDNS) → MasterDNS ядра; CottenDNS и Soar в процессе (`cottendns://`, `soar://`) | 4b |
 | SlipStream | `DnsTunnel.kt` (`type=slipstream`), `libslipstream.so` | Rust (slipstream-rust, picoquic + OpenSSL на C) | ✅ `RlSlipstream.framework` (picoquic через cmake под iOS, OpenSSL vendored), запускается в процессе помощником dnstun RawlineMobile (VayDNS); слушает Unix-сокет во временной папке расширения; ссылки `slipnet://` и SlipStream в `dnst://` | 6 |
 | SSTP | `Sstp.kt`, `libsstp.so`, `carriers/sstp` | Go (свой PPP/SSTP стек) | ✅ в процессе, ссылки `sstp://` | 4b |
 | AIVPN | `Aivpn.kt`, `libaivpn.so` | Rust, infosave2007/aivpn | ✅ собственное iOS-ядро апстрима `aivpn-ios-core` (staticlib, `scripts/build_aivpn_ios.sh` → `AivpnCore.xcframework`, отдельный CI-джоб) в процессе: `aivpn_run_tunnel` на одном конце datagram-socketpair, на другом — userspace-стек gVisor (wireguard-go netstack) за SOCKS5-мостом с учёткой запуска (`go/rlios/carrier_aivpn_core.go`, `socks.go`), так что маршрутизация и цепочки работают; ключ устройства хранится в App Group. Мост только TCP; одна AIVPN-сессия на процесс | 6 |
@@ -145,9 +145,9 @@ sing-box и Xray с ними собираются, CI проверяет кон�
 | Вход VK (OAuth, токен) | `bg/carrier/VkRelayLogin.kt`, `VkRelayOAuth.kt`, `VkTokenRequest.kt`, `ui/VkRelayActivity.kt` | ✅ `App/VKAccount.swift`: m.vk.ru в WKWebView, затем окно OAuth в той же сессии; токен в Keychain; при подключении — свежий токен (цепочка OAuth без окна по сохранённой сессии) | 5 |
 | MAX аккаунт | `bg/carrier/MaxAccount.kt`, `ui/MaxLoginActivity.kt` | ✅ `App/MAXAccount.swift`: web.max.ru в WKWebView (только MAX и VK ID), токен, группа, устройство сессии и UA в Keychain; MRTT на MAX → `turn_account` provider max; один слот | 5 |
 | Капча VK (headless + ручная) | `HeadlessCaptcha.kt`, `CarrierCaptchaBridge.kt`, `ui/MobileCaptchaController.kt`, `CaptchaAutoScripts.kt` | ✅ ручная: WKWebView в приложении (VK: success_token, OpenFlux: куки), локальное уведомление из расширения, когда приложение в фоне; ⏳ headless | 4–5 |
-| TURN-аккаунты, пул, ротация | `TurnAccountHelper.kt`, `CarrierPool.kt`, `NativeSessionPolicy.kt` | 🟡 VK Teams (гостевые звонки) для MRTT, qWDTT, WDTT Plus, FreeTurn — выбор в меню профиля «Звонки VK»; аккаунт VK по слотам. ⛔ общий пул сессий между VPN и тестами, ротация аккаунтов | 5 |
+| TURN-аккаунты, пул, ротация | `TurnAccountHelper.kt`, `CarrierPool.kt`, `NativeSessionPolicy.kt` | 🟡 VK Teams (гостевые звонки) для MRTT, qWDTT, WDTT Plus, FreeTurn — выбор в меню профиля «Звонки VK»; аккаунт VK по слотам. ⏳ общий пул сессий между VPN и тестами, ротация аккаунтов | 5 |
 | Account Lab | `bg/carrier/AccountLab.kt`, `ui/AccountLabFragment.kt` | ✅ девять слотов VK (Настройки → Аккаунты VK; слоты 2–9 со своим хранилищем WebKit — iOS 17+), выбор аккаунта в меню профиля (запоминается по ссылке); MAX — отдельный экран | 5 |
-| Hash check / health | `CarrierHashCheck.kt`, `NativeTransportHealth.kt`, `NativeProbeStartupGate.kt` | 🟡 проверка хешей qWDTT/WDTT Plus (`-check-hashes` в процессе приложения, только вердикт) — `HashCheckView`. ⛔ проверка CSQTT (`--validate-vk-hashes`), health-мониторинг | 5 |
+| Hash check / health | `CarrierHashCheck.kt`, `NativeTransportHealth.kt`, `NativeProbeStartupGate.kt` | 🟡 проверка хешей qWDTT/WDTT Plus/CSQTT (`-check-hashes` в процессе приложения, только вердикт) — `HashCheckView`. проверка CSQTT (`--validate-vk-hashes` клиента в процессе приложения). ⏳ health-мониторинг транспортов | 5 |
 
 ### 3.4 Остальные функции
 
@@ -161,7 +161,7 @@ sing-box и Xray с ними собираются, CI проверяет кон�
 | Подписки: автообновление | `group/SubscriptionUpdater.kt` | при открытии приложения и в фоне (`BGAppRefreshTask`), по интервалу провайдера (по умолчанию 12 ч), отключается для подписки | 🟡 |
 | Подписки: метаданные, фильтры, шифрование, маршруты провайдера, фоновое расписание | `group/Subscription*.kt`, `ProviderRoute*.kt` | ✅ `go/rlios/subscription*.go`: ссылки happ:// incy:// ssconnect.app (crypt1–5, проверены на 170 векторах RawlineMobile), ответы с Encrypt-Tag, subscription-userinfo/profile-title/announce/интервал, фильтры по имени, маршрутизация Happ → правила для серверов подписки; экран подписки `SubscriptionView` | 🟡 |
 | Пинг (URL-тест) всех серверов | `bg/test/UrlTestRunner.kt`, `core/mobile/test.go` | `RliosURLTest`: одна проб-конфигурация в процессе приложения, кнопка «Пинг»; нативные транспорты стартуют в процессе приложения на время теста (один профиль каждого вида за проход, таймаут 15 с) | 🟡 |
-| Редактор профиля (JSON outbound sing-box/Xray), ручное добавление | `ui/profile/*` | `ProfileEditorView`, проверка ядром перед сохранением; формы по типам — этап 3 | 🟡 |
+| Редактор профиля (JSON outbound sing-box/Xray), ручное добавление | `ui/profile/*` | `ProfileEditorView`, проверка ядром перед сохранением; ⏳ формы по типам | 🟡 |
 | IP-тест (выходной IP, страна) | `bg/test/IpTestRunner.kt` | `RliosIPTest`, меню сервера «Узнать IP и страну» | 🟡 |
 | Тест скорости / тесты сервисов | `bg/test/*`, `servicetest.go` | `RliosSpeedTest`/`RliosServiceTest`, меню сервера «Скорость и сервисы» | 🟡 |
 | Маршрутизация, rule-set, geo | `route/*`, `ui/route`, `MobileRoutingFragment.kt`, `ProviderRouting*` | «Российские сайты напрямую» (суффиксы .ru/.su/.рф + geoip-ru), свои remote rule-set (напрямую / прокси / блок), кэш в `cache.db`; маршруты провайдера подписки (Happ routing: geosite/geoip rule-set SagerNet, домены, IP) | 🟡 |

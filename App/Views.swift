@@ -218,10 +218,11 @@ struct ProfilesView: View {
             }
             .confirmationDialog("Новое устройство WARP", isPresented: $choosingWarp, titleVisibility: .visible) {
                 Button("WireGuard") { Task { await store.addWarp(mode: "wireguard") } }
+                Button("AmneziaWG") { Task { await store.addWarp(mode: "amnezia") } }
                 Button("MASQUE (HTTP/3)") { Task { await store.addWarp(mode: "masque") } }
                 Button("Отмена", role: .cancel) {}
             } message: {
-                Text("Регистрирует бесплатное устройство в Cloudflare WARP и добавляет его как сервер.")
+                Text("Регистрирует бесплатное устройство в Cloudflare WARP и добавляет его как сервер. Чтобы пустить трафик через WARP после другого сервера, соберите цепочку «сервер → WARP».")
             }
             .sheet(isPresented: $buildingGroup) { GroupBuilderView() }
             .sheet(item: $sharing) { target in ShareSheet(url: target.url) }

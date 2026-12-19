@@ -176,6 +176,8 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseOlcRTC(link)
 	case "openflux":
 		p, err = parseOpenFlux(link)
+	case "masterdns":
+		p, err = parseMasterDNSLink(link)
 	case "stormdns", "cottendns", "soar":
 		p, err = parseWhiteDNS(link, scheme)
 	case "dnst":

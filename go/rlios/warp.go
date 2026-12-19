@@ -11,6 +11,8 @@ import (
 // WarpIdentity is what RawlineCore's WARP registration returns (mobile.WarpIdentity).
 type WarpIdentity struct {
 	IPv4, IPv6, PrivateKey, PeerPublicKey, Endpoint, Reserved string
+	// AmneziaPackets: I1-I5 of the "amnezia" mode (RawlineCore's offline QUIC flight to www.cloudflare.com).
+	AmneziaPackets []string
 }
 
 // WarpProfile turns a registered identity into a profile, as RawlineMobile's WarpHop.outbound
@@ -38,12 +40,28 @@ func WarpProfile(mode string, id WarpIdentity) (Profile, error) {
 	case "masque":
 		q.Set("network", "h3")
 		link = "masque://" + url.QueryEscape(id.PrivateKey) + "@" + warpHostPort(id.Endpoint, 443) + "?" + q.Encode() + "#WARP%20MASQUE"
-	case "wireguard", "":
+	case "wireguard", "", "amnezia":
+		if mode == "amnezia" {
+			// WarpHop.outbound: Cloudflare expects the standard WireGuard headers (H1-H4 1..4), junk 4×40-70.
+			if len(id.AmneziaPackets) == 0 || len(id.AmneziaPackets) > 5 {
+				return Profile{}, errors.New("WARP AmneziaWG needs one to five QUIC packets")
+			}
+			for k, v := range map[string]string{"jc": "4", "jmin": "40", "jmax": "70", "h1": "1", "h2": "2", "h3": "3", "h4": "4"} {
+				q.Set(k, v)
+			}
+			for i, packet := range id.AmneziaPackets {
+				q.Set("i"+strconv.Itoa(i+1), packet)
+			}
+		}
 		if id.Reserved != "" {
 			q.Set("reserved", id.Reserved)
 		}
 		q.Set("keepalive", "10")
-		link = "wireguard://" + url.QueryEscape(id.PrivateKey) + "@" + warpHostPort(id.Endpoint, 2408) + "?" + q.Encode() + "#WARP"
+		name := "#WARP"
+		if mode == "amnezia" {
+			name = "#WARP%20AmneziaWG"
+		}
+		link = "wireguard://" + url.QueryEscape(id.PrivateKey) + "@" + warpHostPort(id.Endpoint, 2408) + "?" + strings.ReplaceAll(q.Encode(), "+", "%20") + name
 	default:
 		return Profile{}, errors.New("unknown WARP mode " + mode)
 	}
