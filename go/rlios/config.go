@@ -29,6 +29,16 @@ type Settings struct {
 	// RuleSets are user rule-sets (sing-box .srs or .json by URL), each sent direct, through the
 	// proxy or blocked, in this order.
 	RuleSets []RuleSet `json:"rule_sets,omitempty"`
+	// VKAccount is the bound VK account (the app's "Аккаунт VK"): the app adds it to the settings it
+	// passes when it connects, with a fresh calls token; it is never saved with the settings.
+	VKAccount *VKAccount `json:"vk_account,omitempty"`
+}
+
+// VKAccount is what a transport needs of a bound VK account: a calls token and this install's device id
+// (RawlineMobile's AccountLab.slotTurnAccount).
+type VKAccount struct {
+	Token    string `json:"token"`
+	DeviceID string `json:"device_id"`
 }
 
 // RuleSet is one remote sing-box rule-set the user added.
@@ -154,6 +164,11 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
 	}
 	run.Carriers = set.carriers
+	for i := range run.Carriers {
+		if err := bindAccount(&run.Carriers[i], settings.VKAccount); err != nil {
+			return RunConfig{}, err
+		}
+	}
 
 	remoteDNS, err := dnsServer(tagDNSRemote, settings.RemoteDNS, tagProxy)
 	if err != nil {

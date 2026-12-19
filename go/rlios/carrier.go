@@ -29,6 +29,8 @@ type CarrierSpec struct {
 	Config map[string]any `json:"config"`
 	User   string         `json:"user"`
 	Pass   string         `json:"pass"`
+	// Account names the bound account the transport runs on ("vk"); empty when it needs none.
+	Account string `json:"account,omitempty"`
 	// Filled by AssignBridgePorts in the process that runs it.
 	SOCKSPort int `json:"socks_port,omitempty"`
 	UDPPort   int `json:"udp_port,omitempty"`
@@ -94,3 +96,24 @@ func (c CarrierSpec) PrivateConfig() map[string]any {
 var vkCaptchaDomains = []string{"vk.com", "vk.ru", "vk.me", "vkontakte.ru", "vkuser.net", "userapi.com",
 	"vk-cdn.net", "vkuseraudio.net", "mycdn.me", "okcdn.ru",
 	"yandex.ru", "yandex.net", "yandex.com", "ya.ru", "yastatic.net", "yandexcloud.net"}
+
+// bindAccount gives a transport that runs on the bound VK account its token: MRTT and qWDTT read
+// turn_account, FreeTurn reads vk_token (as RawlineMobile's launch configs carry them).
+func bindAccount(spec *CarrierSpec, vk *VKAccount) error {
+	if spec.Account == "" {
+		return nil
+	}
+	if spec.Account != "vk" {
+		return fmt.Errorf("%s: account %q is not supported", spec.Kind, spec.Account)
+	}
+	if vk == nil || vk.Token == "" || vk.DeviceID == "" || strings.ContainsAny(vk.Token+vk.DeviceID, " \t\r\n|") {
+		return fmt.Errorf("%s: привяжите аккаунт VK (Настройки → Аккаунт VK)", spec.Kind)
+	}
+	switch spec.Kind {
+	case "freeturn":
+		spec.Config["vk_token"] = vk.Token
+	default:
+		spec.Config["turn_account"] = map[string]any{"provider": "vk", "token": vk.Token, "device_id": vk.DeviceID}
+	}
+	return nil
+}

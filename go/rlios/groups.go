@@ -27,7 +27,7 @@ func (s *proxySet) add(p Profile, tag, detour string) error {
 			return fmt.Errorf("%s: a native transport dials on its own and cannot follow another hop", firstNonEmpty(p.Name, p.Type))
 		}
 		auth := randomAuth()
-		s.carriers = append(s.carriers, CarrierSpec{Kind: p.Type, Tag: tag, Config: copyMap(p.Carrier), User: auth, Pass: auth})
+		s.carriers = append(s.carriers, CarrierSpec{Kind: p.Type, Tag: tag, Config: copyMap(p.Carrier), User: auth, Pass: auth, Account: p.Account})
 		out := map[string]any{"type": "socks", "tag": tag, "server": "127.0.0.1",
 			"server_port": 0, "version": "5", "username": auth, "password": auth}
 		if p.TCPOnly {

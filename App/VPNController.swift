@@ -53,7 +53,15 @@ final class VPNController: ObservableObject {
         lastError = nil
         do {
             var error: NSError?
-            let config = RliosBuildConfigJSON(profile.json, settings.json, &error)
+            var settingsJSON = settings.json
+            // A profile on the bound VK account gets a fresh calls token for this launch only.
+            if let data = profile.json.data(using: .utf8),
+               let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "vk",
+               var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
+                dict["vk_account"] = try await VKAccountStore.shared.freshAccount()
+                settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
+            }
+            let config = RliosBuildConfigJSON(profile.json, settingsJSON, &error)
             if let error { throw error }
             if !RliosCheckRunConfig(config, &error), let error { throw error }
             try config.write(to: AppGroup.activeConfigFile, atomically: true, encoding: .utf8)

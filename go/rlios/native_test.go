@@ -88,8 +88,8 @@ func TestQwdttLink(t *testing.T) {
 		t.Fatalf("freeturn core %v", core)
 	}
 	vk := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"peer":"198.51.100.4:56000","vk":"abc"}`))
-	if f, _ := ParseLink("freeturn://" + vk); f.Supported || f.Note == "" {
-		t.Fatalf("freeturn VK without an account: %+v", f)
+	if f, _ := ParseLink("freeturn://" + vk); !f.Supported || f.Account != "vk" {
+		t.Fatalf("freeturn VK mode: %+v", f)
 	}
 	if _, err := ParseLink("qwdtt:config?peer=1.2.3.4&pass=x&hashes=a"); err != nil {
 		t.Fatalf("qwdtt:config form: %v", err)

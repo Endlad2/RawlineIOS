@@ -232,12 +232,17 @@ func parseMrtt(link string) (Profile, error) {
 		"native_srtp": "auto", "custom_turn_ips": "", "diag_key": value("dk"), "network_dns": publicResolvers, "workers": workers}
 	p := Profile{Name: name, Type: "mrtt", Carrier: cfg, Native: true}
 	switch {
+	case (!useServer || grant == nil || str(grant["dns"]) != "") && provider == "max":
+		p.needsAccount = true
+		p.Note = "MRTT on a MAX account needs MAX sign-in: not yet on iOS"
 	case !useServer || grant == nil:
-		p.needsAccount = true
-		p.Note = "MRTT on your own VK or MAX account needs the account lab: not yet on iOS; a server binding works"
+		p.Account = "vk"
+		p.Note = "runs on the bound VK account"
 	case str(grant["dns"]) != "":
-		p.needsAccount = true
-		p.Note = "this server binding goes over MDTT (TURN over DNS): not yet on iOS"
+		// The server's account over MDTT (TURN over DNS) needs the MDTT client, which iOS does not run
+		// yet: the bound VK account stands in.
+		p.Account = "vk"
+		p.Note = "the server binding goes over MDTT (not on iOS yet): runs on the bound VK account"
 	default:
 		if v, ok := grant["workers"]; ok {
 			cfg["workers"] = min(workers, max(1, int(num(v))))

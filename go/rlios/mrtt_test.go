@@ -33,7 +33,7 @@ func TestMrttLinks(t *testing.T) {
 		t.Fatalf("binding %v", p.Carrier)
 	}
 	own, err := ParseLink(mrttEncrypt("connect?v=2&host=203.0.113.5&peer=46000&password=pw1"))
-	if err != nil || own.Supported || own.Note == "" {
+	if err != nil || !own.Supported || own.Account != "vk" {
 		t.Fatalf("own account %v %+v", err, own)
 	}
 	if _, err := ParseLink(mrttEncrypt("connect?v=2&host=localhost&peer=1&password=x")); err == nil {
@@ -54,5 +54,23 @@ func TestWdttLegacyLinks(t *testing.T) {
 	}
 	if p, err := ParseLink("wdtt://connect?v=1&host=h.example&dtls=56000&wg=56001&local=9000&password=x&hashes=a"); err != nil || p.Supported {
 		t.Fatalf("tarvis %v %+v", err, p)
+	}
+}
+
+func TestBindVKAccount(t *testing.T) {
+	RegisterCarrier("mrtt", func() Carrier { return fakeCarrier{} })
+	p, _ := ParseLink(mrttEncrypt("connect?v=2&host=203.0.113.5&peer=46000&password=pw1"))
+	if _, err := BuildConfig(p, DefaultSettings()); err == nil {
+		t.Fatal("built without a VK account")
+	}
+	s := DefaultSettings()
+	s.VKAccount = &VKAccount{Token: "tok", DeviceID: "dev"}
+	run, err := BuildConfig(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct := run.Carriers[0].Config["turn_account"].(map[string]any)
+	if acct["token"] != "tok" || acct["provider"] != "vk" {
+		t.Fatalf("turn_account %v", acct)
 	}
 }

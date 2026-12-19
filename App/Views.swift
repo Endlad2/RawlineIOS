@@ -268,6 +268,13 @@ struct SettingsView: View {
                 } footer: {
                     Text("Домены .ru/.su/.рф и российские IP идут мимо прокси. Списки правил (sing-box .srs/.json по https) скачиваются напрямую раз в неделю; большие списки занимают память туннеля.")
                 }
+                Section("Аккаунты") {
+                    NavigationLink {
+                        VKAccountView()
+                    } label: {
+                        LabeledContent("Аккаунт VK", value: VKAccountStore.shared.session == nil ? "не привязан" : "привязан")
+                    }
+                }
                 Section("Туннель") {
                     Toggle("IPv6", isOn: $store.settings.ipv6)
                     Toggle("Локальная сеть напрямую", isOn: $store.settings.bypassLAN)

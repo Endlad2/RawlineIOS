@@ -294,9 +294,9 @@ func parseFreeturn(link string) (Profile, error) {
 	}
 	prof := Profile{Name: str("name", "FreeTurn "+host), Type: "freeturn", Carrier: map[string]any{"core": core, "vk_token": ""}, Native: true}
 	if provider == "vk" {
-		// FreeTurn 5 joins VK calls only from a signed-in account (RawlineMobile's account lab), not yet on iOS.
-		prof.Note = "VK mode needs a linked VK account (account lab): not yet on iOS; Direct mode works"
-		prof.needsAccount = true
+		// FreeTurn 5 joins VK calls only from a signed-in account (RawlineMobile's account lab).
+		prof.Note = "VK mode runs on the bound VK account"
+		prof.Account = "vk"
 	}
 	return prof, nil
 }
