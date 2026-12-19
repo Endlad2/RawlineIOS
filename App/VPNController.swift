@@ -60,6 +60,14 @@ final class VPNController: ObservableObject {
             var settings = settings
             if settings.dashboard, let path = Dashboard.install() { settings.dashboardPath = path }
             var settingsJSON = settings.json
+            // The routing the server's subscription provides, unless the user turned it off.
+            if let group = profile.group, let sub = ProfileDatabase.load().subscriptions.first(where: { $0.id.uuidString == group }),
+               sub.useRoute != false, let route = sub.route,
+               let routeObject = try? JSONSerialization.jsonObject(with: Data(route.utf8)),
+               var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
+                dict["provider_route"] = routeObject
+                settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
+            }
             // A profile on the bound VK account gets a fresh calls token for this launch only.
             if let data = profile.json.data(using: .utf8),
                let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "vk",
@@ -105,6 +113,21 @@ final class VPNController: ObservableObject {
     /// Hands the web view's success_token (or "error:closed") back to the transport.
     func submitCaptcha(_ result: String) async {
         _ = await message("captcha-result:" + result)
+    }
+
+    /// The sign-in form an OpenConnect server waits for (core mobile/openconnect_auth.go), or nil.
+    func pendingOpenConnectAuth() async -> OpenConnectChallenge? {
+        guard let reply = await message("openconnect-auth"), !reply.isEmpty else { return nil }
+        return try? JSONDecoder().decode(OpenConnectChallenge.self, from: reply)
+    }
+
+    /// Answers it; an error text from the core, or nil.
+    func replyOpenConnectAuth(_ challenge: OpenConnectChallenge, values: [String: String], cancel: Bool) async -> String? {
+        let object: [String: Any] = ["tag": challenge.tag, "id": challenge.challenge.id, "values": values, "cancel": cancel]
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
+              let reply = await message("openconnect-reply:" + String(decoding: data, as: UTF8.self)) else { return nil }
+        let text = String(decoding: reply, as: UTF8.self)
+        return text == "ok" ? nil : text
     }
 
     private func message(_ text: String) async -> Data? {

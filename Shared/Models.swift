@@ -41,6 +41,41 @@ struct Subscription: Codable, Identifiable, Hashable {
     var name: String
     var url: String
     var updated: Date?
+    /// What the provider says about it (rlios.SubscriptionInfo).
+    var info: SubscriptionInfo?
+    /// Name filters, case-insensitive regular expressions (RawlineMobile's SubscriptionNameFilter).
+    var include: String?
+    var exclude: String?
+    /// Off: only updated by hand.
+    var autoUpdate: Bool?
+    /// The provider's routing (rlios.ProviderRoute JSON), applied while one of its servers runs.
+    var route: String?
+    var useRoute: Bool?
+    /// The link it came from was encrypted: its URL is not shown.
+    var hidden: Bool?
+    var lastError: String?
+
+    /// Hours between automatic updates: the provider's interval, else 12.
+    var intervalHours: Int { max(1, info?.intervalHours ?? 12) }
+}
+
+/// Mirrors rlios.SubscriptionInfo.
+struct SubscriptionInfo: Codable, Hashable {
+    var upload: Int64?
+    var download: Int64?
+    var total: Int64?
+    var expire: Int64?
+    var hasQuota: Bool?
+    var intervalHours: Int?
+    var title: String?
+    var webURL: String?
+    var supportURL: String?
+    var announce: String?
+
+    enum CodingKeys: String, CodingKey {
+        case upload, download, total, expire, hasQuota = "has_quota", intervalHours = "interval_hours", title
+        case webURL = "web_url", supportURL = "support_url", announce
+    }
 }
 
 struct ProfileDatabase: Codable {
@@ -83,6 +118,8 @@ struct VPNSettings: Codable, Equatable {
     var apiSecret = UUID().uuidString
     /// Set only in the copy the app builds a config from: where the dashboard was unpacked.
     var dashboardPath: String?
+    /// Subscription requests send this device's HWID headers (x-hwid, x-device-os, …) like Happ.
+    var subscriptionHWID = false
 
     enum CodingKeys: String, CodingKey {
         case logLevel = "log_level", remoteDNS = "remote_dns", directDNS = "direct_dns", mtu, ipv6
@@ -90,6 +127,7 @@ struct VPNSettings: Codable, Equatable {
         case directDomains = "direct_domains", directCIDRs = "direct_cidrs"
         case directRU = "direct_ru", ruleSets = "rule_sets"
         case stats, dashboard, apiSecret = "api_secret", dashboardPath = "dashboard_path"
+        case subscriptionHWID = "subscription_hwid"
     }
 
     init() {}
@@ -112,6 +150,7 @@ struct VPNSettings: Codable, Equatable {
         stats = try c.decodeIfPresent(Bool.self, forKey: .stats) ?? d.stats
         dashboard = try c.decodeIfPresent(Bool.self, forKey: .dashboard) ?? false
         apiSecret = try c.decodeIfPresent(String.self, forKey: .apiSecret) ?? d.apiSecret
+        subscriptionHWID = try c.decodeIfPresent(Bool.self, forKey: .subscriptionHWID) ?? false
     }
 
     static func load() -> VPNSettings {

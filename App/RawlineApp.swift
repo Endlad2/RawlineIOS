@@ -11,6 +11,7 @@ struct RawlineApp: App {
     init() {
         // Device state of native transports (AIVPN's device key) is shared with the extension.
         RliosSetDataDir(AppGroup.basePath.path)
+        SubscriptionRefresh.register()
     }
 
     var body: some Scene {
@@ -33,6 +34,7 @@ struct RawlineApp: App {
             .environmentObject(vpn)
             .onChange(of: scenePhase) { phase in
                 if phase == .active { Task { await store.autoUpdateSubscriptions() } }
+                if phase == .background, !store.db.subscriptions.isEmpty { SubscriptionRefresh.schedule() }
             }
             .onOpenURL { url in
                 // rawline://import?url=<subscription> or a share link opened with the app.

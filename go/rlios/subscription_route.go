@@ -1,0 +1,293 @@
+package rlios
+
+// A subscription's own routing (RawlineMobile's SubscriptionRoute): a Happ routing profile from the "routing"
+// header or a happ://routing/add|onadd/<base64 or JSON> line of the body. On iOS it becomes rules of the
+// tunnel config while a server of that subscription runs; DNS settings from the provider are never used.
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+// ProviderRoute is the routing a subscription provides.
+type ProviderRoute struct {
+	Name        string      `json:"name,omitempty"`
+	GlobalProxy bool        `json:"global_proxy"`
+	Rules       []RouteRule `json:"rules"`
+	Dropped     int         `json:"dropped,omitempty"`
+}
+
+// RouteRule sends what matches to "direct", "proxy" or "block".
+type RouteRule struct {
+	Action        string   `json:"action"`
+	Domain        []string `json:"domain,omitempty"`
+	DomainSuffix  []string `json:"domain_suffix,omitempty"`
+	DomainKeyword []string `json:"domain_keyword,omitempty"`
+	DomainRegex   []string `json:"domain_regex,omitempty"`
+	IPCIDR        []string `json:"ip_cidr,omitempty"`
+	IPIsPrivate   bool     `json:"ip_is_private,omitempty"`
+	RuleSet       []string `json:"rule_set,omitempty"`
+}
+
+func (r RouteRule) empty() bool {
+	return len(r.Domain)+len(r.DomainSuffix)+len(r.DomainKeyword)+len(r.DomainRegex)+len(r.IPCIDR)+len(r.RuleSet) == 0 && !r.IPIsPrivate
+}
+
+var routingLineRe = regexp.MustCompile(`(?im)^\s*[a-z]+://routing/\S*`)
+
+// ProviderRouteValue picks the routing the subscription carries: the header, else ("off" carries nothing) the
+// first routing link of the body.
+func ProviderRouteValue(header, body string) string {
+	if header != "" && !strings.EqualFold(header, "off") {
+		return header
+	}
+	if m := routingLineRe.FindString(body); m != "" {
+		return strings.TrimSpace(m)
+	}
+	return header
+}
+
+func happValue(obj map[string]any, key string) (any, bool) {
+	for k, v := range obj {
+		if strings.EqualFold(k, key) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func happList(v any) []string {
+	switch x := v.(type) {
+	case []any:
+		var out []string
+		for _, i := range x {
+			if s, ok := i.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		var out []string
+		for _, s := range strings.Split(x, ",") {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func isCIDROrIP(s string) bool {
+	if _, err := netip.ParsePrefix(s); err == nil {
+		return true
+	}
+	return net.ParseIP(s) != nil
+}
+
+// ParseProviderRoute reads a Happ routing profile; "" (nil) when there is nothing to use.
+func ParseProviderRoute(value string) (*ProviderRoute, error) {
+	text := strings.TrimSpace(value)
+	if text == "" || strings.EqualFold(text, "off") {
+		return nil, nil
+	}
+	if i := strings.Index(strings.ToLower(text), "://routing/"); i >= 0 {
+		rest := text[i+len("://routing/"):]
+		verb, payload, _ := strings.Cut(rest, "/")
+		verb = strings.ToLower(strings.TrimSpace(verb))
+		if verb == "off" {
+			return nil, nil
+		}
+		if verb != "add" && verb != "onadd" {
+			return nil, fmt.Errorf("unknown routing link action %q", verb)
+		}
+		decoded, err := url.PathUnescape(payload)
+		if err != nil {
+			decoded = payload
+		}
+		text = strings.TrimSpace(decoded)
+		if text == "" {
+			return nil, nil
+		}
+	}
+	if !strings.HasPrefix(text, "{") {
+		b, err := subBase64(text)
+		if err != nil {
+			b, err = base64.StdEncoding.DecodeString(text)
+		}
+		if err != nil {
+			return nil, errors.New("the routing profile is not valid base64")
+		}
+		text = string(b)
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(text), &obj) != nil {
+		return nil, errors.New("the routing profile is not a JSON object")
+	}
+	known := false
+	for _, k := range []string{"Name", "GlobalProxy", "DirectSites", "DirectIp", "ProxySites", "ProxyIp", "BlockSites", "BlockIp"} {
+		if _, ok := happValue(obj, k); ok {
+			known = true
+		}
+	}
+	if !known {
+		return nil, errors.New("the routing profile is not in the Happ format")
+	}
+	route := &ProviderRoute{GlobalProxy: true}
+	if v, ok := happValue(obj, "Name"); ok {
+		route.Name, _ = v.(string)
+		route.Name = strings.TrimSpace(route.Name)
+	}
+	if v, ok := happValue(obj, "GlobalProxy"); ok {
+		switch x := v.(type) {
+		case bool:
+			route.GlobalProxy = x
+		case string:
+			route.GlobalProxy = !strings.EqualFold(strings.TrimSpace(x), "false")
+		}
+	}
+	var order []string
+	seen := map[string]bool{}
+	add := func(w string) {
+		if (w == "block" || w == "proxy" || w == "direct") && !seen[w] {
+			seen[w] = true
+			order = append(order, w)
+		}
+	}
+	if v, ok := happValue(obj, "RouteOrder"); ok {
+		var words []string
+		if list, isList := v.([]any); isList {
+			words = happList(list)
+		} else if s, isString := v.(string); isString {
+			words = regexp.MustCompile(`[^A-Za-z]+`).Split(s, -1)
+		}
+		for _, w := range words {
+			add(strings.ToLower(strings.TrimSpace(w)))
+		}
+	}
+	for _, w := range []string{"block", "proxy", "direct"} {
+		add(w)
+	}
+	keys := map[string][2]string{"block": {"BlockSites", "BlockIp"}, "proxy": {"ProxySites", "ProxyIp"}, "direct": {"DirectSites", "DirectIp"}}
+	for _, action := range order {
+		rule := RouteRule{Action: action}
+		private := false
+		for i, key := range keys[action] {
+			v, _ := happValue(obj, key)
+			for _, raw := range happList(v) {
+				e := strings.TrimSpace(raw)
+				if e == "" {
+					continue
+				}
+				if strings.HasPrefix(e, "!") || strings.Contains(e, "@") {
+					route.Dropped++
+					continue
+				}
+				if (strings.Contains(e, ".") || strings.Contains(e, ":")) && isCIDROrIP(e) {
+					rule.IPCIDR = append(rule.IPCIDR, e)
+					continue
+				}
+				prefix, value, hasColon := strings.Cut(e, ":")
+				if !hasColon {
+					if i == 1 {
+						route.Dropped++
+					} else {
+						rule.DomainKeyword = append(rule.DomainKeyword, strings.ToLower(e))
+					}
+					continue
+				}
+				prefix, value = strings.ToLower(strings.TrimSpace(prefix)), strings.TrimSpace(value)
+				switch {
+				case value == "":
+					route.Dropped++
+				case prefix == "geoip" && strings.EqualFold(value, "private"):
+					private = true
+				case (prefix == "geosite" || prefix == "geoip") && geoName.MatchString(strings.ToLower(value)):
+					rule.RuleSet = append(rule.RuleSet, prefix+"-"+strings.ToLower(value))
+				case prefix == "domain":
+					rule.DomainSuffix = append(rule.DomainSuffix, strings.ToLower(value))
+				case prefix == "full":
+					rule.Domain = append(rule.Domain, strings.ToLower(value))
+				case prefix == "regexp":
+					rule.DomainRegex = append(rule.DomainRegex, value)
+				case prefix == "keyword":
+					rule.DomainKeyword = append(rule.DomainKeyword, strings.ToLower(value))
+				default:
+					route.Dropped++
+				}
+			}
+		}
+		if private {
+			route.Rules = append(route.Rules, RouteRule{Action: action, IPIsPrivate: true})
+		}
+		if !rule.empty() {
+			route.Rules = append(route.Rules, rule)
+		}
+	}
+	return route, nil
+}
+
+var geoName = regexp.MustCompile(`^[a-z0-9!@._-]+$`)
+
+// ParseProviderRouteJSON is ParseProviderRoute for the app: the route as JSON, "" when there is none.
+func ParseProviderRouteJSON(header, body string) (string, error) {
+	route, err := ParseProviderRoute(ProviderRouteValue(header, body))
+	if err != nil || route == nil {
+		return "", err
+	}
+	b, _ := json.Marshal(route)
+	return string(b), nil
+}
+
+// geoRuleSet is SagerNet's published rule-set for geosite-X / geoip-X.
+func geoRuleSet(tag string) (map[string]any, error) {
+	repo := "sing-geosite"
+	if strings.HasPrefix(tag, "geoip-") {
+		repo = "sing-geoip"
+	}
+	return remoteRuleSet(tag, "https://raw.githubusercontent.com/SagerNet/"+repo+"/rule-set/"+tag+".srs")
+}
+
+// providerRouteRules turns a provider's routing into route rules and the rule-sets they need.
+func providerRouteRules(route *ProviderRoute, have map[string]bool) (rules, ruleSets []any, err error) {
+	for _, r := range route.Rules {
+		rule := map[string]any{}
+		if r.IPIsPrivate {
+			rule["ip_is_private"] = true
+		}
+		for k, v := range map[string][]string{"domain": r.Domain, "domain_suffix": r.DomainSuffix,
+			"domain_keyword": r.DomainKeyword, "domain_regex": r.DomainRegex, "ip_cidr": r.IPCIDR, "rule_set": r.RuleSet} {
+			if len(v) > 0 {
+				rule[k] = v
+			}
+		}
+		for _, tag := range r.RuleSet {
+			if have[tag] {
+				continue
+			}
+			rs, err := geoRuleSet(tag)
+			if err != nil {
+				return nil, nil, err
+			}
+			have[tag] = true
+			ruleSets = append(ruleSets, rs)
+		}
+		switch r.Action {
+		case "block":
+			rule["action"] = "reject"
+		case "direct":
+			rule["outbound"] = tagDirect
+		default:
+			rule["outbound"] = tagProxy
+		}
+		rules = append(rules, rule)
+	}
+	return rules, ruleSets, nil
+}

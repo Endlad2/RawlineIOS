@@ -36,6 +36,9 @@ type Settings struct {
 	// LiveStats / CurrentConnections); APISecret guards it and the dashboard.
 	Stats     bool   `json:"stats,omitempty"`
 	APISecret string `json:"api_secret,omitempty"`
+	// ProviderRoute is the routing the selected server's subscription provides (the app adds it when it
+	// connects); its rules come after the user's own, and without GlobalProxy unmatched traffic goes direct.
+	ProviderRoute *ProviderRoute `json:"provider_route,omitempty"`
 	// DashboardPath, when set, serves the sing-box dashboard the app unpacked there through the core's api
 	// service (RawlineMobile's SingBoxDashboard).
 	DashboardPath string `json:"dashboard_path,omitempty"`
@@ -250,6 +253,19 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		}
 		rules = append(rules, rule)
 	}
+	final := tagProxy
+	if settings.ProviderRoute != nil {
+		have := map[string]bool{"geoip-ru": settings.DirectRU}
+		extra, sets, err := providerRouteRules(settings.ProviderRoute, have)
+		if err != nil {
+			return RunConfig{}, err
+		}
+		rules = append(rules, extra...)
+		ruleSets = append(ruleSets, sets...)
+		if !settings.ProviderRoute.GlobalProxy {
+			final = tagDirect
+		}
+	}
 
 	dnsRules := []any{}
 	if len(set.carriers) > 0 {
@@ -286,7 +302,7 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		"outbounds": append(set.outbounds, map[string]any{"type": "direct", "tag": tagDirect}),
 		"route": map[string]any{
 			"rules":                   rules,
-			"final":                   tagProxy,
+			"final":                   final,
 			"auto_detect_interface":   true,
 			"default_domain_resolver": tagDNSDirect,
 		},

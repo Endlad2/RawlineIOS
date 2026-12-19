@@ -70,6 +70,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case "captcha":
             // A native VK transport's "CAPTCHA_SOLVE|mode|redirect_uri|session" line, or empty.
             completionHandler?(tunnel.map { Data($0.pendingCaptcha().utf8) })
+        case "openconnect-auth":
+            completionHandler?(tunnel.map { Data($0.openConnectAuth().utf8) })
+        case _ where message.hasPrefix("openconnect-reply:"):
+            // {"tag", "id", "values", "cancel"}
+            var reply = "ok"
+            if let data = String(message.dropFirst("openconnect-reply:".count)).data(using: .utf8),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let tag = object["tag"] as? String, let id = object["id"] as? String {
+                let values = (try? JSONSerialization.data(withJSONObject: object["values"] as? [String: String] ?? [:]))
+                    .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                do {
+                    try tunnel?.replyOpenConnectAuth(tag, challengeID: id, valuesJSON: values, cancel: object["cancel"] as? Bool ?? false)
+                } catch {
+                    reply = error.localizedDescription
+                }
+            }
+            completionHandler?(Data(reply.utf8))
         case _ where message.hasPrefix("captcha-result:"):
             try? tunnel?.submitCaptcha(String(message.dropFirst("captcha-result:".count)))
             completionHandler?(nil)

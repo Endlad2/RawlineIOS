@@ -1,5 +1,6 @@
 import Foundation
 import RawlineCore
+import UIKit
 
 @MainActor
 final class ProfileStore: ObservableObject {
@@ -33,6 +34,24 @@ final class ProfileStore: ObservableObject {
     /// subscription URL is added as a subscription and fetched.
     func importText(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // happ://, incy:// and ssconnect.app links, encrypted ones included (rlios subscription.go).
+        var providerError: NSError?
+        let provider = RliosOpenProviderLink(trimmed, &providerError)
+        if let providerError {
+            message = providerError.localizedDescription
+            return
+        }
+        if let data = provider.data(using: .utf8),
+           let link = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let content = link["data"] as? String {
+            let encrypted = link["encrypted"] as? Bool ?? false
+            if let url = URL(string: content), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !content.contains("\n") {
+                let name = (link["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (link["provider"] as? String ?? url.host ?? "")
+                await addSubscription(url: content, name: name, hidden: encrypted)
+            } else if content != trimmed {
+                await importText(content)
+            }
+            return
+        }
         if let url = URL(string: trimmed), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !trimmed.contains("\n"),
            url.path.count > 1 || url.query != nil {
             await addSubscription(url: trimmed)
@@ -91,8 +110,13 @@ final class ProfileStore: ObservableObject {
         }
     }
 
-    func addSubscription(url: String) async {
-        let sub = Subscription(name: URL(string: url)?.host ?? url, url: url)
+    func addSubscription(url: String, name: String? = nil, hidden: Bool = false) async {
+        if let existing = db.subscriptions.first(where: { $0.url == url }) {
+            await update(existing)
+            return
+        }
+        var sub = Subscription(name: name ?? URL(string: url)?.host ?? url, url: url)
+        if hidden { sub.hidden = true }
         db.subscriptions.append(sub)
         await update(sub)
     }
@@ -101,28 +125,89 @@ final class ProfileStore: ObservableObject {
         for sub in db.subscriptions { await update(sub) }
     }
 
-    /// Fetches directly (not through the tunnel's proxy unless the VPN is on): stage 2 adds the
-    /// "update through proxy" option RawlineMobile has.
+    /// Fetches a subscription the way RawlineMobile does (SubscriptionClient, RequestIdentity): Happ's user agent,
+    /// HWID headers when enabled, Happ's encrypted responses, the provider's metadata, routing and name filters.
+    /// Goes through the tunnel when the VPN is on.
     func update(_ sub: Subscription) async {
         guard let url = URL(string: sub.url) else { return }
         do {
-            var request = URLRequest(url: url, timeoutInterval: 30)
-            request.setValue("Rawline-iOS", forHTTPHeaderField: "User-Agent")
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (body, headers, finalURL) = try await Self.fetch(url, hwid: settings.subscriptionHWID)
             var error: NSError?
-            let output = RliosParseLinks(String(decoding: data, as: UTF8.self), &error)
+            let headerJSON = String(decoding: (try? JSONSerialization.data(withJSONObject: headers)) ?? Data("{}".utf8), as: UTF8.self)
+            let tag = headers.first { $0.key.caseInsensitiveCompare("Encrypt-Tag") == .orderedSame }?.value ?? ""
+            let text = RliosDecryptSubscriptionResponse(finalURL, body, tag, sub.url, &error)
             if let error { throw error }
+            let infoJSON = RliosSubscriptionMetadata(headerJSON, text)
+            let info = try? JSONDecoder().decode(SubscriptionInfo.self, from: Data(infoJSON.utf8))
+            let routing = headers.first { $0.key.caseInsensitiveCompare("routing") == .orderedSame }?.value ?? ""
+            var routeError: NSError?
+            let route = RliosParseProviderRouteJSON(routing, text, &routeError)
+            var output = RliosParseLinks(text, &error)
+            if let error { throw error }
+            if !(sub.include ?? "").isEmpty || !(sub.exclude ?? "").isEmpty {
+                output = RliosFilterProfiles(output, sub.include ?? "", sub.exclude ?? "", &error)
+                if let error { throw error }
+            }
             let fresh = StoredProfile.fromParserOutput(output, group: sub.id.uuidString)
+            let selectedLink = db.profiles.first { $0.id == db.selected && $0.group == sub.id.uuidString }?.link
             db.profiles.removeAll { $0.group == sub.id.uuidString }
             db.profiles.append(contentsOf: fresh)
+            // The selected server keeps being selected when the provider still lists it.
+            if let selectedLink, let same = fresh.first(where: { $0.link == selectedLink }) { db.selected = same.id }
             if let i = db.subscriptions.firstIndex(where: { $0.id == sub.id }) {
                 db.subscriptions[i].updated = Date()
+                db.subscriptions[i].info = info
+                db.subscriptions[i].lastError = nil
+                db.subscriptions[i].route = route.isEmpty ? nil : route
+                if let title = info?.title, !title.isEmpty, db.subscriptions[i].name == URL(string: sub.url)?.host {
+                    db.subscriptions[i].name = title
+                }
             }
             persist()
             message = String(localized: "\(sub.name): \(fresh.count) серверов")
         } catch {
+            if let i = db.subscriptions.firstIndex(where: { $0.id == sub.id }) {
+                db.subscriptions[i].lastError = error.localizedDescription
+                persist()
+            }
             message = "\(sub.name): \(error.localizedDescription)"
         }
+    }
+
+    /// The body (at most 64 MB), the response headers and the final URL after redirects.
+    nonisolated static func fetch(_ url: URL, hwid: Bool) async throws -> (String, [String: String], String) {
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        // Panels serving Happ's full Xray JSON otherwise leave out protocols such as Hysteria2.
+        request.setValue("Happ/3.0 Rawline-iOS", forHTTPHeaderField: "User-Agent")
+        if hwid {
+            let (id, version) = await MainActor.run {
+                (UIDevice.current.identifierForVendor?.uuidString ?? "", UIDevice.current.systemVersion)
+            }
+            var system = utsname()
+            uname(&system)
+            let model = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            for (name, value) in [("x-hwid", id), ("x-device-os", "iOS"), ("x-ver-os", version), ("x-device-model", model)] where !value.isEmpty {
+                request.setValue(value, forHTTPHeaderField: name)
+            }
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200..<300).contains(http.statusCode) else {
+            throw NSError(domain: "Rawline", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+        }
+        guard data.count <= 64 << 20 else { throw URLError(.dataLengthExceedsMaximum) }
+        var headers: [String: String] = [:]
+        for (key, value) in http.allHeaderFields {
+            if let key = key as? String { headers[key] = "\(value)" }
+        }
+        return (String(decoding: data, as: UTF8.self), headers, http.url?.absoluteString ?? url.absoluteString)
+    }
+
+    func updateSubscription(_ sub: Subscription) {
+        guard let i = db.subscriptions.firstIndex(where: { $0.id == sub.id }) else { return }
+        db.subscriptions[i] = sub
+        persist()
     }
 
     func removeSubscription(_ sub: Subscription) {
@@ -190,8 +275,9 @@ final class ProfileStore: ObservableObject {
     }
 
     /// Subscriptions older than `maxAge` are refreshed when the app comes to the foreground.
-    func autoUpdateSubscriptions(maxAge: TimeInterval = 12 * 3600) async {
-        for sub in db.subscriptions where (sub.updated.map { Date().timeIntervalSince($0) > maxAge } ?? true) {
+    func autoUpdateSubscriptions() async {
+        for sub in db.subscriptions where sub.autoUpdate != false &&
+            (sub.updated.map { Date().timeIntervalSince($0) > TimeInterval(sub.intervalHours * 3600) } ?? true) {
             await update(sub)
         }
     }

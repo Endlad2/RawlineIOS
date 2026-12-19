@@ -76,6 +76,9 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Камера нужна, чтобы сканировать QR-коды с настройками серверов.
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [app.rawline.ios.subscriptions]
+        NSPhotoLibraryUsageDescription: Доступ к фото нужен, чтобы прочитать QR-код с настройками сервера.
         CFBundleURLTypes:
           - CFBundleURLName: app.rawline.ios.import
             CFBundleURLSchemes: [rawline]

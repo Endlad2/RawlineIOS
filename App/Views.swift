@@ -10,6 +10,8 @@ struct HomeView: View {
     @EnvironmentObject private var vpn: VPNController
     @State private var memory: TunnelMemory?
     @State private var captcha: CaptchaRequest?
+    @State private var openConnect: OpenConnectChallenge?
+    @State private var dismissedOpenConnect = ""
 
     var body: some View {
         NavigationStack {
@@ -57,7 +59,22 @@ struct HomeView: View {
                     if captcha == nil, let request = await vpn.pendingCaptcha() {
                         captcha = request
                     }
+                    if openConnect == nil, let challenge = await vpn.pendingOpenConnectAuth(),
+                       challenge.challenge.id != dismissedOpenConnect {
+                        openConnect = challenge
+                    }
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+            .sheet(item: $openConnect) { challenge in
+                OpenConnectAuthView(challenge: challenge) { values, cancel in
+                    dismissedOpenConnect = challenge.challenge.id
+                    openConnect = nil
+                    Task {
+                        if let error = await vpn.replyOpenConnectAuth(challenge, values: values, cancel: cancel) {
+                            vpn.lastError = error
+                        }
+                    }
                 }
             }
             .sheet(item: $captcha) { request in
@@ -99,10 +116,18 @@ struct ProfilesView: View {
                     Section("Подписки") {
                         ForEach(store.db.subscriptions) { sub in
                             HStack {
-                                VStack(alignment: .leading) {
-                                    Text(sub.name)
-                                    if let updated = sub.updated {
-                                        Text(updated, style: .relative).font(.caption).foregroundStyle(.secondary)
+                                NavigationLink { SubscriptionView(sub: sub) } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(sub.name)
+                                        if let error = sub.lastError {
+                                            Text(error).font(.caption).foregroundStyle(.red).lineLimit(1)
+                                        } else if let updated = sub.updated {
+                                            Text(updated, style: .relative).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        if let info = sub.info, info.hasQuota == true, let total = info.total, total > 0 {
+                                            Text("\(SubscriptionView.size((info.upload ?? 0) + (info.download ?? 0))) / \(SubscriptionView.size(total))")
+                                                .font(.caption2).foregroundStyle(.secondary)
+                                        }
                                     }
                                 }
                                 Spacer()
@@ -308,6 +333,11 @@ struct SettingsView: View {
                     } label: {
                         LabeledContent("Аккаунты VK", value: VKAccountStore.linked.isEmpty ? "не привязаны" : "\(VKAccountStore.linked.count)")
                     }
+                }
+                Section {
+                    Toggle("Отправлять HWID устройства", isOn: $store.settings.subscriptionHWID)
+                } header: { Text("Подписки") } footer: {
+                    Text("Некоторые провайдеры ограничивают число устройств и требуют заголовки x-hwid, x-device-os, x-ver-os, x-device-model. HWID — идентификатор приложения на этом iPhone.")
                 }
                 Section("Резервные копии") {
                     NavigationLink("WebDAV") { WebDAVView() }

@@ -52,6 +52,7 @@ func check(p rlios.Profile) error {
 	settings.DirectRU = true
 	settings.RuleSets = []rlios.RuleSet{{Name: "ads", URL: "https://example.com/ads.srs", Action: "block"}}
 	settings.Stats, settings.APISecret, settings.DashboardPath = true, "check-secret", "/tmp/sb-dashboard"
+	settings.ProviderRoute, _ = rlios.ParseProviderRoute(`{"GlobalProxy":false,"DirectSites":["geosite:category-ru","domain:ya.ru"],"DirectIp":["geoip:private"],"BlockSites":["regexp:^ads\\."]}`)
 	run, err := rlios.BuildConfig(p, settings)
 	if err != nil {
 		return err

@@ -523,3 +523,26 @@ func (s *interfaceIterator) Next() *mobile.NetworkInterface {
 	s.i++
 	return s.values[s.i-1]
 }
+
+// OpenConnectAuth is the sign-in form an OpenConnect server waits for, as {"Tag", "Challenge"} JSON, or "".
+func (t *Tunnel) OpenConnectAuth() string {
+	t.access.Lock()
+	instance := t.instance
+	t.access.Unlock()
+	if instance == nil {
+		return ""
+	}
+	out, _ := instance.OpenConnectAuth()
+	return out
+}
+
+// ReplyOpenConnectAuth answers that form with the field values ({"name": "value"} JSON), or cancels it.
+func (t *Tunnel) ReplyOpenConnectAuth(tag, challengeID, valuesJSON string, cancel bool) error {
+	t.access.Lock()
+	instance := t.instance
+	t.access.Unlock()
+	if instance == nil {
+		return errors.New("the tunnel is not running")
+	}
+	return instance.ReplyOpenConnectAuth(tag, challengeID, valuesJSON, cancel)
+}
