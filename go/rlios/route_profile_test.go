@@ -76,3 +76,25 @@ func TestLANInbound(t *testing.T) {
 		t.Fatal("privileged port taken")
 	}
 }
+
+func TestRelayImportDefaults(t *testing.T) {
+	t.Cleanup(func() { _ = SetRelayImportDefaults("") })
+	if err := SetRelayImportDefaults(`{"qwdtt":{"mode":"raw","turn_tcp":false,"obfs":"video"},"wdttplus":{"prefer_teams":true,"tcp_only":true}}`); err != nil {
+		t.Fatal(err)
+	}
+	p, err := parseQwdtt("qwdtt://config?peer=1.2.3.4:56000&pass=x&hashes=abcdefabcdefabcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Carrier["mode"] != "raw" || p.Carrier["turn_tcp"] != false || p.Carrier["obfs"] != "video" {
+		t.Fatalf("defaults not applied: %v", p.Carrier)
+	}
+	p, _ = parseQwdtt("qwdtt://config?peer=1.2.3.4:56000&pass=x&hashes=abcdefabcdefabcdef&mode=wg&obfs=audio")
+	if p.Carrier["mode"] != "wg" || p.Carrier["obfs"] != "audio" {
+		t.Fatal("the link's own choice lost")
+	}
+	p, err = parseTarvis("wdtt://connect?v=1&host=1.2.3.4&dtls=56000&wg=51820&local=9000&password=x")
+	if err != nil || p.Account != "teams" || p.Carrier["tcp_only"] != true || p.needsAccount {
+		t.Fatalf("%+v %v", p, err)
+	}
+}

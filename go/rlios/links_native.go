@@ -96,6 +96,8 @@ func parseQwdtt(link string) (Profile, error) {
 	mode := "wg"
 	if m := strings.ToLower(q.Get("mode")); m == "raw" || m == "rawtun" {
 		mode = "raw"
+	} else if m == "" && relayString("qwdtt", "mode", "wg") == "raw" {
+		mode = "raw"
 	}
 	slots := len(hashes)
 	if hashSource == "auto" || slots == 0 {
@@ -103,7 +105,7 @@ func parseQwdtt(link string) (Profile, error) {
 	}
 	workers := intParam([]string{"workers"}, 9)
 	workers = max(9, min(workers, slots*27)) / 9 * 9
-	turnTCP := true
+	turnTCP := relayBool("qwdtt", "turn_tcp", true)
 	if q.Has("turn_tcp") {
 		turnTCP = q.Get("turn_tcp") == "1" || q.Get("turn_tcp") == "true"
 	}
@@ -126,11 +128,11 @@ func parseQwdtt(link string) (Profile, error) {
 		"mode":         mode,
 		"workers":      workers,
 		"turn_tcp":     turnTCP,
-		"obfs":         firstNonEmpty(q.Get("obfs"), "audio"),
-		"go_dns":       firstNonEmpty(q.Get("go_dns"), "yandex"),
+		"obfs":         firstNonEmpty(q.Get("obfs"), relayString("qwdtt", "obfs", "audio")),
+		"go_dns":       firstNonEmpty(q.Get("go_dns"), relayString("qwdtt", "go_dns", "yandex")),
 		"device_id":    deviceID,
 		"vk_anon_path": firstNonEmpty(q.Get("vk_anon_path"), "vkcalls"),
-		"captcha_mode": firstNonEmpty(q.Get("captcha_mode"), "auto"),
+		"captcha_mode": firstNonEmpty(q.Get("captcha_mode"), relayString("qwdtt", "captcha_mode", "auto")),
 		"diag_ports":   fmt.Sprintf("dtls=%d,raw=%d,direct=%d", port, rawPort, directPort),
 	}
 	if dk := strings.TrimSpace(firstNonEmpty(q.Get("dk"), q.Get("diag_key"))); dk != "" {

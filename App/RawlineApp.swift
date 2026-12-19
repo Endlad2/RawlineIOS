@@ -11,6 +11,8 @@ struct RawlineApp: App {
     init() {
         // Device state of native transports (AIVPN's device key) is shared with the extension.
         RliosSetDataDir(AppGroup.basePath.path)
+        // Relay import defaults apply while links and subscriptions are parsed in this process.
+        RelayDefaults.apply()
         SubscriptionRefresh.register()
     }
 

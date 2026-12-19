@@ -77,7 +77,7 @@ func parseCsqtt(link string) (Profile, error) {
 	case "0.0.0.0", "127.0.0.1", "localhost", "::1":
 		return Profile{}, errors.New("csqtt link points at this device")
 	}
-	version := firstNonEmpty(q.Get("csqtt_version"), "2.5.0")
+	version := firstNonEmpty(q.Get("csqtt_version"), relayString("csqtt", "csqtt_version", "2.5.0"))
 	variant, ok := csqttVariants[version]
 	if !ok {
 		return Profile{}, errors.New("unknown CSQTT version " + version)
@@ -103,9 +103,14 @@ func parseCsqtt(link string) (Profile, error) {
 	}
 	cfg := map[string]any{"backend": "csqtt", "protocol_variant": variant, "csqtt_version": version,
 		"peer": net.JoinHostPort(host, strconv.Itoa(port)), "password": password, "hashes": hashes,
-		"hash_source": "manual", "vk_anon_path": "vkcalls", "captcha_mode": "auto", "obfs": "unified",
-		"turn_transport": "udp", "srtp_mode": "auto", "fingerprint": "firefox", "client_ids": "8202606,6287487",
-		"workers": 10, "mode": "dtls", "go_dns": "yandex", "device_id": firstNonEmpty(q.Get("device_id"), newDeviceID())}
+		"hash_source": "manual", "vk_anon_path": "vkcalls",
+		"captcha_mode":   firstNonEmpty(q.Get("captcha_mode"), relayString("csqtt", "captcha_mode", "auto")),
+		"obfs":           firstNonEmpty(q.Get("obfs"), relayString("csqtt", "obfs", "unified")),
+		"turn_transport": firstNonEmpty(q.Get("turn_transport"), relayString("csqtt", "turn_transport", "udp")),
+		"srtp_mode":      firstNonEmpty(q.Get("srtp_mode"), relayString("csqtt", "srtp_mode", "auto")),
+		"fingerprint":    firstNonEmpty(q.Get("fingerprint"), relayString("csqtt", "fingerprint", "firefox")),
+		"client_ids":     "8202606,6287487",
+		"workers":        10, "mode": "dtls", "go_dns": "yandex", "device_id": firstNonEmpty(q.Get("device_id"), newDeviceID())}
 	p := Profile{Name: firstNonEmpty(q.Get("name"), q.Get("remark"), name, "CSQTT "+host), Type: "csqtt", Carrier: cfg, Native: true}
 	switch {
 	case token != "":

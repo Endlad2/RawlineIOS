@@ -183,13 +183,14 @@ func parseMrtt(link string) (Profile, error) {
 	}
 	access := jsonObj(value("sa"))
 	provider, useServer := "vk", true
+	named := false // the link says which service it runs on
 	var grant map[string]any
 	if version == "3" {
 		parsed := jsonObj(value("binding"))
 		if parsed == nil {
 			return Profile{}, errors.New("MRTT link: bad server binding")
 		}
-		provider = str(parsed["provider"])
+		provider, named = str(parsed["provider"]), true
 		if _, ok := parsed["bindings"]; ok {
 			provider = str(parsed["selected"])
 		}
@@ -209,9 +210,9 @@ func parseMrtt(link string) (Profile, error) {
 			useServer = v
 		}
 		if p := str(access["prov"]); p == "vk" || p == "max" {
-			provider = p
+			provider, named = p, true
 		} else if _, ok := values["max"]; ok || value("transport") == "max" {
-			provider = "max"
+			provider, named = "max", true
 		}
 		// A v2 link's server access derives the grant from the config password (TurnBindings.forProfile).
 		if access != nil && (access["server_selected"] == true || (str(access["dk"]) != "" && str(access["dns"]) != "")) {
@@ -228,11 +229,19 @@ func parseMrtt(link string) (Profile, error) {
 			}
 		}
 	}
-	cfg := map[string]any{"peer": peer, "password": secret, "device_id": newDeviceID(), "turn_transport": "udp",
-		"native_srtp": "auto", "custom_turn_ips": "", "diag_key": value("dk"), "network_dns": publicResolvers, "workers": workers}
+	cfg := map[string]any{"peer": peer, "password": secret, "device_id": newDeviceID(),
+		"turn_transport": relayString("mrtt", "turn_transport", "udp"), "native_srtp": relayString("mrtt", "srtp_mode", "auto"), "custom_turn_ips": "", "diag_key": value("dk"), "network_dns": publicResolvers, "workers": workers}
 	p := Profile{Name: name, Type: "mrtt", Carrier: cfg, Native: true}
+	// A link that names no service runs on the one chosen in the relay import defaults.
+	account := provider
+	if !named {
+		account = relayString("mrtt", "provider", "vk")
+	}
 	switch {
-	case (!useServer || grant == nil) && provider == "max":
+	case (!useServer || grant == nil) && account == "teams":
+		p.Account = "teams"
+		p.Note = "runs on VK Teams calls (no account)"
+	case (!useServer || grant == nil) && account == "max":
 		p.Account = "max"
 		p.Note = "runs on the bound MAX account"
 	case !useServer || grant == nil:
@@ -356,11 +365,17 @@ func parseTarvis(link string) (Profile, error) {
 	}
 	cfg := map[string]any{"peer": net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(dtls)), "wg_port": wg, "local_port": local,
 		"password": password, "hashes": hashes, "device_id": newDeviceID(), "workers": min(workers, limit),
-		"fingerprint": "firefox", "client_ids": "6287487,8202606", "turn_sni": "ya.ru", "vkcalls_preflight": true, "captcha_mode": "auto"}
+		"fingerprint": relayString("wdttplus", "fingerprint", "firefox"), "client_ids": "6287487,8202606", "turn_sni": "ya.ru",
+		"vkcalls_preflight": relayBool("wdttplus", "vkcalls_preflight", true),
+		"captcha_mode":      relayString("wdttplus", "captcha_mode", "auto"),
+		"tcp_only":          relayBool("wdttplus", "tcp_only", false),
+		"rt_masque":         relayBool("wdttplus", "rt_masque", false)}
 	p := Profile{Name: firstNonEmpty(q.Get("name"), u.Fragment, "WDTT Plus "+host), Type: "wdttplus", Carrier: cfg, Native: true}
 	if len(hashes) == 0 {
-		p.needsAccount = true
-		p.Note = "WDTT Plus without VK hashes takes TURN from a bound account through a helper: not yet on iOS"
+		// No hashes: TURN comes from the bound VK account through the loopback helper
+		// (qwdtt.ServeAccountTURN), or from VK Teams when the user prefers it.
+		p.Account = relayAccount("wdttplus")
+		p.Note = "runs on the bound VK account"
 	}
 	return p, nil
 }

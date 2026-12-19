@@ -205,7 +205,10 @@ struct SubscriptionSettingsView: View {
             } footer: {
                 Text("Некоторые провайдеры ограничивают число устройств и требуют заголовки x-hwid, x-device-os, x-ver-os, x-device-model. HWID — идентификатор приложения на этом iPhone.")
             }.mobileRow()
-            Section { NavigationLink("Подписки и группы") { MobileSubscriptionsView() } }.mobileRow()
+            Section {
+                NavigationLink("Подписки и группы") { MobileSubscriptionsView() }
+                NavigationLink("Режимы по умолчанию для ретрансляторов") { RelayDefaultsView() }
+            }.mobileRow()
         }
         .mobileForm()
         .navigationTitle("Настройки подписок")
