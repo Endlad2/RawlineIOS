@@ -156,11 +156,14 @@ struct MobileRoutingView: View {
 
     var body: some View {
         Form {
+            RouteProfilesSection()
             Section {
                 Toggle("Российские сайты напрямую", isOn: $store.settings.directRU)
                 NavigationLink { RuleSetsView().mobileForm() } label: {
                     LabeledContent("Списки правил", value: "\(store.settings.ruleSets.count)")
                 }
+            } header: {
+                Text("Общие правила (для всех профилей)")
             } footer: {
                 Text("Домены .ru/.su/.рф и российские IP идут мимо прокси. Списки правил (sing-box .srs/.json по https) скачиваются напрямую раз в неделю; большие списки занимают память туннеля.")
             }.mobileRow()

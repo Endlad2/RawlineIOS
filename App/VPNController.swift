@@ -78,14 +78,7 @@ final class VPNController: ObservableObject {
                 fields["account"] = "vk"
                 profileJSON = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
             }
-            // The routing the server's subscription provides, unless the user turned it off.
-            if let group = profile.group, let sub = ProfileDatabase.load().subscriptions.first(where: { $0.id.uuidString == group }),
-               sub.useRoute != false, let route = sub.route,
-               let routeObject = try? JSONSerialization.jsonObject(with: Data(route.utf8)),
-               var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
-                dict["provider_route"] = routeObject
-                settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
-            }
+            settingsJSON = Self.routedSettings(settingsJSON, profile: profile)
             // A profile on the bound VK account gets a fresh calls token for this launch only.
             if let data = profileJSON.data(using: .utf8),
                let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "vk",
@@ -176,6 +169,24 @@ final class VPNController: ObservableObject {
     func disconnect() {
         Self.tunnelProfileJSON = nil
         manager?.connection.stopVPNTunnel()
+    }
+
+    /// The settings with the routing this server runs under: the routing its subscription provides (unless the
+    /// user turned it off), else the current route profile. The route tester builds its config the same way.
+    @MainActor
+    static func routedSettings(_ settingsJSON: String, profile: StoredProfile) -> String {
+        guard var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] else { return settingsJSON }
+        if let group = profile.group, let sub = ProfileDatabase.load().subscriptions.first(where: { $0.id.uuidString == group }),
+           sub.useRoute != false, let route = sub.route,
+           let routeObject = try? JSONSerialization.jsonObject(with: Data(route.utf8)) {
+            dict["provider_route"] = routeObject
+        } else if let current = RouteProfileStore.shared.current, let object = current.coreObject {
+            dict["route_profile"] = object
+        } else {
+            return settingsJSON
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return settingsJSON }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// When the tunnel came up, for the home screen's timer.

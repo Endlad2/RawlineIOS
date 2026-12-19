@@ -15,6 +15,7 @@ struct MobileHomeView: View {
     @AppStorage("pinnedProfiles") private var pinnedRaw = ""
 
     @StateObject private var stats = StatsModel()
+    @ObservedObject private var routes = RouteProfileStore.shared
     @State private var path = NavigationPath()
     @State private var memory: TunnelMemory?
     @State private var transports: [TransportState] = []
@@ -315,22 +316,51 @@ struct MobileHomeView: View {
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.outline, lineWidth: 1))
                 }
             }
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch").font(.system(size: 14)).rotationEffect(.degrees(180))
-                Text(routingText).font(.geologica(14))
+            Menu { routingMenu } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.branch").font(.system(size: 14)).rotationEffect(.degrees(180))
+                    Text(routingText).font(.geologica(14))
+                }
+                .foregroundStyle(palette.muted)
             }
-            .foregroundStyle(palette.muted)
             .padding(.leading, 22)
-            .onTapGesture { go(.routing) }
             if let info = subscription?.info { quota(info) }
         }
         .padding(.top, 18)
     }
 
+    private var providerLocked: Bool { subscription.map { $0.route != nil && $0.useRoute != false } ?? false }
+
     private var routingText: String {
-        if let sub = subscription, sub.route != nil, sub.useRoute != false { return String(localized: "Маршрутизация: провайдера") }
-        if store.settings.directRU { return String(localized: "Маршрутизация: Россия напрямую") }
-        return String(localized: "Маршрутизация: По умолчанию")
+        if providerLocked { return String(localized: "Маршрутизация: провайдера") }
+        return String(localized: "Маршрутизация: \(routes.currentName)")
+    }
+
+    /// RawlineMobile's routingMenu: the route profiles to switch to; while the provider's routing applies it is
+    /// shown chosen and the profiles only say why nothing changes.
+    @ViewBuilder private var routingMenu: some View {
+        if providerLocked {
+            Button { if let subscription { go(.subscription(subscription.id)) } } label: { Label("Маршрутизация провайдера", systemImage: "checkmark") }
+        }
+        Button { switchRoute(nil) } label: {
+            if !providerLocked && routes.currentID == nil { Label("По умолчанию", systemImage: "checkmark") } else { Text("По умолчанию") }
+        }
+        ForEach(routes.profiles) { profile in
+            Button { switchRoute(profile.id) } label: {
+                if !providerLocked && routes.currentID == profile.id { Label(profile.name, systemImage: "checkmark") } else { Text(profile.name) }
+            }
+        }
+        Divider()
+        Button { go(.routing) } label: { Label("Управление маршрутизацией", systemImage: "slider.horizontal.3") }
+    }
+
+    private func switchRoute(_ id: UUID?) {
+        if providerLocked {
+            store.message = String(localized: "Эта подписка задаёт свою маршрутизацию: выключите её в настройках подписки")
+            return
+        }
+        routes.currentID = id
+        if vpn.isActive { store.message = String(localized: "Профиль «\(routes.currentName)» применится при переподключении") }
     }
 
     @ViewBuilder private func quota(_ info: SubscriptionInfo) -> some View {

@@ -41,6 +41,10 @@ type Settings struct {
 	// ProviderRoute is the routing the selected server's subscription provides (the app adds it when it
 	// connects); its rules come after the user's own, and without GlobalProxy unmatched traffic goes direct.
 	ProviderRoute *ProviderRoute `json:"provider_route,omitempty"`
+	// RouteProfile is the user's current route profile (RawlineMobile's RouteProfile): its rules come after
+	// the shared ones, and without GlobalProxy unmatched traffic goes direct. A provider's routing, when the
+	// app passes one, takes its place, as Android's locked provider routing does.
+	RouteProfile *ProviderRoute `json:"route_profile,omitempty"`
 	// DashboardPath, when set, serves the sing-box dashboard the app unpacked there through the core's api
 	// service (RawlineMobile's SingBoxDashboard).
 	DashboardPath string `json:"dashboard_path,omitempty"`
@@ -268,15 +272,19 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		rules = append(rules, rule)
 	}
 	final := tagProxy
-	if settings.ProviderRoute != nil {
+	route := settings.ProviderRoute
+	if route == nil {
+		route = settings.RouteProfile
+	}
+	if route != nil {
 		have := map[string]bool{"geoip-ru": settings.DirectRU}
-		extra, sets, err := providerRouteRules(settings.ProviderRoute, have)
+		extra, sets, err := providerRouteRules(route, have)
 		if err != nil {
 			return RunConfig{}, err
 		}
 		rules = append(rules, extra...)
 		ruleSets = append(ruleSets, sets...)
-		if !settings.ProviderRoute.GlobalProxy {
+		if !route.GlobalProxy {
 			final = tagDirect
 		}
 	}

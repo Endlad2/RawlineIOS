@@ -13,12 +13,16 @@ struct IOSBackup: Codable {
     var created = Date()
     var database: ProfileDatabase
     var settings: VPNSettings
+    /// The route profiles (absent in backups made before them).
+    var routeProfiles: [RouteProfileModel]?
+    var currentRoute: UUID?
 }
 
 extension ProfileStore {
     /// Writes a backup file to the temporary folder for the share sheet.
     func exportBackup() -> URL? {
-        let backup = IOSBackup(database: db, settings: settings)
+        let backup = IOSBackup(database: db, settings: settings, routeProfiles: RouteProfileStore.shared.profiles,
+                               currentRoute: RouteProfileStore.shared.currentID)
         let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("rawline-ios-\(stamp).json")
         do {
@@ -130,6 +134,10 @@ extension ProfileStore {
             return true
         }
         replaceAll(database: backup.database, settings: backup.settings)
+        if let routes = backup.routeProfiles {
+            RouteProfileStore.shared.profiles = routes
+            RouteProfileStore.shared.currentID = routes.contains { $0.id == backup.currentRoute } ? backup.currentRoute : nil
+        }
         message = String(localized: "Восстановлено серверов: \(backup.database.profiles.count)")
         return true
     }

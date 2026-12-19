@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -34,10 +35,24 @@ type RouteRule struct {
 	IPCIDR        []string `json:"ip_cidr,omitempty"`
 	IPIsPrivate   bool     `json:"ip_is_private,omitempty"`
 	RuleSet       []string `json:"rule_set,omitempty"`
+	// The fields below come from the user's own route profiles (RawlineMobile's RouteRule); a provider's
+	// routing never sets them.
+	Name string `json:"name,omitempty"`
+	// Disabled rules stay in the profile but are left out of the config.
+	Disabled bool `json:"disabled,omitempty"`
+	// Port holds ports ("443") and ranges ("1000:2000").
+	Port []string `json:"port,omitempty"`
+	// Network is "tcp", "udp" or empty for both.
+	Network string `json:"network,omitempty"`
+	// Protocol is what sniffing found: tls, http, quic, bittorrent, dns, stun…
+	Protocol []string `json:"protocol,omitempty"`
+	// Invert matches what the conditions do not.
+	Invert bool `json:"invert,omitempty"`
 }
 
 func (r RouteRule) empty() bool {
-	return len(r.Domain)+len(r.DomainSuffix)+len(r.DomainKeyword)+len(r.DomainRegex)+len(r.IPCIDR)+len(r.RuleSet) == 0 && !r.IPIsPrivate
+	return len(r.Domain)+len(r.DomainSuffix)+len(r.DomainKeyword)+len(r.DomainRegex)+len(r.IPCIDR)+len(r.RuleSet)+
+		len(r.Port)+len(r.Protocol) == 0 && !r.IPIsPrivate && r.Network == ""
 }
 
 var routingLineRe = regexp.MustCompile(`(?im)^\s*[a-z]+://routing/\S*`)
@@ -258,14 +273,36 @@ func geoRuleSet(tag string) (map[string]any, error) {
 // providerRouteRules turns a provider's routing into route rules and the rule-sets they need.
 func providerRouteRules(route *ProviderRoute, have map[string]bool) (rules, ruleSets []any, err error) {
 	for _, r := range route.Rules {
+		if r.Disabled || r.empty() {
+			continue
+		}
 		rule := map[string]any{}
 		if r.IPIsPrivate {
 			rule["ip_is_private"] = true
 		}
 		for k, v := range map[string][]string{"domain": r.Domain, "domain_suffix": r.DomainSuffix,
-			"domain_keyword": r.DomainKeyword, "domain_regex": r.DomainRegex, "ip_cidr": r.IPCIDR, "rule_set": r.RuleSet} {
+			"domain_keyword": r.DomainKeyword, "domain_regex": r.DomainRegex, "ip_cidr": r.IPCIDR, "rule_set": r.RuleSet,
+			"protocol": r.Protocol} {
 			if len(v) > 0 {
 				rule[k] = v
+			}
+		}
+		if r.Network != "" {
+			rule["network"] = r.Network
+		}
+		if r.Invert {
+			rule["invert"] = true
+		}
+		if len(r.Port) > 0 {
+			ports, ranges, err := routePorts(r.Port)
+			if err != nil {
+				return nil, nil, fmt.Errorf("rule %q: %w", r.Name, err)
+			}
+			if len(ports) > 0 {
+				rule["port"] = ports
+			}
+			if len(ranges) > 0 {
+				rule["port_range"] = ranges
 			}
 		}
 		for _, tag := range r.RuleSet {
@@ -290,4 +327,29 @@ func providerRouteRules(route *ProviderRoute, have map[string]bool) (rules, rule
 		rules = append(rules, rule)
 	}
 	return rules, ruleSets, nil
+}
+
+// routePorts splits a rule's ports into sing-box's port numbers and "from:to" ranges.
+func routePorts(values []string) (ports []int, ranges []string, err error) {
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if from, to, ok := strings.Cut(strings.ReplaceAll(v, "-", ":"), ":"); ok {
+			a, errA := strconv.Atoi(strings.TrimSpace(from))
+			b, errB := strconv.Atoi(strings.TrimSpace(to))
+			if errA != nil || errB != nil || a < 1 || b > 65535 || a > b {
+				return nil, nil, fmt.Errorf("bad port range %q", v)
+			}
+			ranges = append(ranges, fmt.Sprintf("%d:%d", a, b))
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 65535 {
+			return nil, nil, fmt.Errorf("bad port %q", v)
+		}
+		ports = append(ports, n)
+	}
+	return ports, ranges, nil
 }
