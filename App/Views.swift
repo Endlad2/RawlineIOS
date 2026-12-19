@@ -275,6 +275,9 @@ struct SettingsView: View {
                         LabeledContent("Аккаунт VK", value: VKAccountStore.shared.session == nil ? "не привязан" : "привязан")
                     }
                 }
+                Section("Резервные копии") {
+                    NavigationLink("WebDAV") { WebDAVView() }
+                }
                 Section("Туннель") {
                     Toggle("IPv6", isOn: $store.settings.ipv6)
                     Toggle("Локальная сеть напрямую", isOn: $store.settings.bypassLAN)

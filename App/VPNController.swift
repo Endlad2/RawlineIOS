@@ -1,6 +1,7 @@
 import Foundation
 import NetworkExtension
 import RawlineCore
+import WidgetKit
 
 /// Owns the NETunnelProviderManager of the packet tunnel extension.
 @MainActor
@@ -29,7 +30,10 @@ final class VPNController: ObservableObject {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         guard let connection = manager?.connection else { return }
         observer = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: connection, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.status = connection.status }
+            Task { @MainActor in
+                self?.status = connection.status
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
     }
 

@@ -26,6 +26,7 @@ targets:
       - Shared
     dependencies:
       - target: RawlineTunnel
+      - target: RawlineWidget
       - framework: Frameworks/RawlineCore.xcframework
         embed: false
       - sdk: NetworkExtension.framework
@@ -67,7 +68,8 @@ targets:
     platform: iOS
     sources:
       - Tunnel
-      - Shared
+      - path: Shared
+        excludes: [TunnelSwitch.swift]
     dependencies:
       - framework: Frameworks/RawlineCore.xcframework
         embed: false
@@ -92,4 +94,32 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.rawline.ios.tunnel
         PRODUCT_NAME: RawlineTunnel
+        APPLICATION_EXTENSION_API_ONLY: YES
+  RawlineWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widget
+      - path: Shared/AppGroup.swift
+      - path: Shared/Models.swift
+      - path: Shared/TunnelSwitch.swift
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Rawline
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/RawlineWidget.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        com.apple.security.application-groups: [group.app.rawline.ios]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.rawline.ios.widget
+        PRODUCT_NAME: RawlineWidget
         APPLICATION_EXTENSION_API_ONLY: YES
