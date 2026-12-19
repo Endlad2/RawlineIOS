@@ -465,6 +465,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for i, m in enumerate(mods):
         (kept / str(i)).mkdir(parents=True)
         shutil.copyfile(stage / m, kept / str(i) / "go.mod")
+if name in ("mrtt", "wdttplus"):
+    carrierpatch.captured_captcha(core / "carriers" / name, name)
 if name == "openflux":
     # OpenFlux's copy of pion/sctp (settable packet size, third_party/sctp/OPENFLUX_PATCH.md) replaces
     # pion/sctp for the whole iOS build: one build has one pion/sctp, and pion/webrtc must use the copy.

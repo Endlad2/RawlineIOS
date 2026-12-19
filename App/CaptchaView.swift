@@ -63,17 +63,29 @@ private struct CaptchaWebView: UIViewRepresentable {
     let watchToken: Bool
     let finish: (String) -> Void
 
-    // Same hook as RawlineMobile's MobileCaptchaController.INTERCEPT: only the captcha API's success field.
+    // RawlineMobile's MobileCaptchaController.INTERCEPT (the captcha API's success field), plus, as in
+    // vk-turn-proxy-ios, what VK's own page sends about this browser: the device descriptor
+    // (captchaNotRobot.componentDone) and browser_fp (captchaNotRobot.check), kept for the automatic solver.
     private static let intercept = """
     (() => {
       if (window.__rawlineCaptchaHook) return; window.__rawlineCaptchaHook = true;
       const receive = (text) => { try { const r = JSON.parse(text); const t = r.response?.success_token;
         if (typeof t === 'string') window.__rawlineCaptchaToken = t; } catch (e) {} };
+      const profile = window.__rawlineCaptchaProfile = { ua: navigator.userAgent || '' };
+      const keep = (url, body) => { try {
+        if (!String(url).includes('captchaNotRobot.')) return;
+        const form = body instanceof URLSearchParams || body instanceof FormData ? body : new URLSearchParams(String(body || ''));
+        for (const key of ['device', 'browser_fp']) { const v = form.get(key); if (typeof v === 'string' && v) profile[key] = v; }
+      } catch (e) {} };
       const fetchOriginal = window.fetch;
-      window.fetch = async function (...args) { const response = await fetchOriginal.apply(this, args);
+      window.fetch = async function (...args) {
+        const target = args[0] && args[0].url ? args[0].url : args[0]; keep(target, args[1] && args[1].body);
+        const response = await fetchOriginal.apply(this, args);
         if (response.url.includes('captchaNotRobot.check')) response.clone().text().then(receive); return response; };
+      const openOriginal = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (...args) { this.__rawlineURL = args[1]; return openOriginal.apply(this, args); };
       const sendOriginal = XMLHttpRequest.prototype.send;
-      XMLHttpRequest.prototype.send = function (...args) { this.addEventListener('load', () => {
+      XMLHttpRequest.prototype.send = function (...args) { keep(this.__rawlineURL, args[0]); this.addEventListener('load', () => {
         if (this.responseURL.includes('captchaNotRobot.check') && (!this.responseType || this.responseType === 'text'))
           receive(this.responseText); }); return sendOriginal.apply(this, args); };
     })();
@@ -168,9 +180,30 @@ private struct CaptchaWebView: UIViewRepresentable {
                           !token.contains("\n"), !self.done else { return }
                     self.done = true
                     self.timer?.invalidate()
-                    self.finish(token)
+                    web.evaluateJavaScript("window.__rawlineCaptchaProfile || null") { profile, _ in
+                        CapturedCaptchaProfile.save(profile as? [String: Any])
+                        self.finish(token)
+                    }
                 }
             }
         }
+    }
+}
+
+/// The browser identity VK's captcha page reported for this iPhone, written where the native transports'
+/// automatic solver looks for it (vk_profile_captured.json in the extension's working directory; see
+/// go/patches/carrierpatch.py captured_captcha). Kept only after a captcha that this identity passed;
+/// a newer pass replaces it.
+enum CapturedCaptchaProfile {
+    static var url: URL { AppGroup.workingPath.appendingPathComponent("vk_profile_captured.json") }
+
+    static func save(_ page: [String: Any]?) {
+        guard let page, let device = page["device"] as? String, let fp = page["browser_fp"] as? String,
+              let ua = page["ua"] as? String, !device.isEmpty, !fp.isEmpty, !ua.isEmpty,
+              device.count < 16384, fp.count < 16384, ua.count < 1024 else { return }
+        let entry: [String: Any] = ["device": device, "browser_fp": fp, "user_agent": ua,
+                                    "captured_at": Date().timeIntervalSince1970]
+        guard let data = try? JSONSerialization.data(withJSONObject: entry) else { return }
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

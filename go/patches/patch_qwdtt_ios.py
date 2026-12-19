@@ -283,6 +283,7 @@ func ValidateCSQTTHashes(client string, hashes []string, out io.Writer) error {
 '''
 
 carrierpatch.copy_tree(src, dst, "qwdtt", {"wg-turn-client": "RawlineCore/carriers/qwdtt"}, keep, edit)
+carrierpatch.captured_captcha(dst, "qwdtt")
 carrierpatch.record_package(core, "RawlineCore/carriers/qwdtt")
 (dst / "captcha_ios.go").write_text('''//go:build ios
 
