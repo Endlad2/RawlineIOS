@@ -7,10 +7,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RAWLINE=$(cd "${1:?Rawline checkout}" && pwd)
 OUT=${2:-$ROOT/Frameworks}
 
-# Android's tags (script/build_android.sh) minus with_naive_outbound (cronet-go has no iOS static
-# library in this pin, see PORTING.md) and minus with_gvisor (sing-box 1.15's own sing-tun stack is
+# Android's tags (script/build_android.sh) with NaïveProxy on cronet-go's iOS static library (its system
+# frameworks are linked by project.yml), minus with_gvisor (sing-box 1.15's own sing-tun stack is
 # lighter; gVisor would only add code and memory), plus with_low_memory for the extension budget.
-TAGS="with_quic,with_wireguard,with_utls,with_clash_api,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_low_memory,rlios_core"
+TAGS="with_quic,with_wireguard,with_utls,with_clash_api,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_low_memory,with_naive_outbound,rlios_core"
 
 bash "$ROOT/scripts/prepare_core_ios.sh" "$RAWLINE"
 

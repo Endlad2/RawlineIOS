@@ -62,6 +62,18 @@ targets:
       - sdk: SystemConfiguration.framework
       - sdk: UIKit.framework
       - sdk: libsqlite3.tbd
+      # cronet-go's iOS library (NaïveProxy) needs these (its #cgo LDFLAGS).
+      - sdk: CoreFoundation.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework
+      - sdk: Foundation.framework
+      - sdk: CFNetwork.framework
+      - sdk: Network.framework
+      - sdk: MobileCoreServices.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: CoreTelephony.framework
+      - sdk: CryptoTokenKit.framework
+      - sdk: LocalAuthentication.framework
     info:
       path: App/Info.plist
       properties:
@@ -110,6 +122,18 @@ targets:
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: UIKit.framework
+      # cronet-go's iOS library (NaïveProxy) needs these (its #cgo LDFLAGS).
+      - sdk: CoreFoundation.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework
+      - sdk: Foundation.framework
+      - sdk: CFNetwork.framework
+      - sdk: Network.framework
+      - sdk: MobileCoreServices.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: CoreTelephony.framework
+      - sdk: CryptoTokenKit.framework
+      - sdk: LocalAuthentication.framework
     info:
       path: Tunnel/Info.plist
       properties:

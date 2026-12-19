@@ -293,3 +293,18 @@ func TestWarpProfile(t *testing.T) {
 		t.Fatalf("masque %v %+v", err, p.Outbound)
 	}
 }
+
+func TestNaiveLinks(t *testing.T) {
+	p, err := ParseLink("naive+quic://user:p@ss@n.example:8443?congestion_control=bbr2&uot=1&sni=cdn.example&extra-headers=X-A%3A%201%0AX-B%3A2#My")
+	if err != nil || p.Type != "naive" || p.Name != "My" {
+		t.Fatal(p, err)
+	}
+	o := p.Outbound
+	if o["password"] != "p@ss" || o["server_port"] != 8443 || o["quic"] != true || o["quic_congestion_control"] != "bbr2" ||
+		o["udp_over_tcp"] != true || o["tls"].(map[string]any)["server_name"] != "cdn.example" || o["extra_headers"].(map[string]any)["X-B"] != "2" {
+		t.Fatal(o)
+	}
+	if p, err := ParseLink("naive+https://n.example"); err != nil || p.Outbound["server_port"] != 443 {
+		t.Fatal(p, err)
+	}
+}
