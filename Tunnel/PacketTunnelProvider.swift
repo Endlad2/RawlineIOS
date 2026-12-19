@@ -2,6 +2,7 @@ import Foundation
 import Network
 import NetworkExtension
 import RawlineCore
+import UserNotifications
 
 /// Runs RawlineCore (sing-box + Xray, and stage by stage the Rawline native transports, all linked
 /// in-process: an extension cannot start child processes) for the config the app wrote.
@@ -9,6 +10,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var tunnel: RliosTunnel?
     private var pathMonitor: NWPathMonitor?
     private let log = TunnelLog()
+    private var captchaTimer: DispatchSourceTimer?
+    private var notifiedCaptcha = ""
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -36,9 +39,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         log.write("starting \(RliosCoreVersion())")
         try tunnel.start(config)
         log.write("started")
+        startCaptchaWatch()
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        captchaTimer?.cancel()
+        captchaTimer = nil
         pathMonitor?.cancel()
         pathMonitor = nil
         try? tunnel?.stop()
@@ -70,6 +76,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         default:
             completionHandler?(nil)
         }
+    }
+
+    /// A native transport waiting for a captcha while the app is in the background: one local notification
+    /// per request, which opens the app, where the home screen shows the captcha.
+    private func startCaptchaWatch() {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "app.rawline.ios.captcha"))
+        timer.schedule(deadline: .now() + 3, repeating: 3, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self, let line = self.tunnel?.pendingCaptcha() else { return }
+            if line.isEmpty {
+                self.notifiedCaptcha = ""
+                return
+            }
+            guard line != self.notifiedCaptcha else { return }
+            self.notifiedCaptcha = line
+            let content = UNMutableNotificationContent()
+            content.title = "Rawline: нужна проверка"
+            content.body = "Транспорт ждёт капчу. Откройте приложение, чтобы её пройти."
+            content.sound = .default
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "captcha", content: content, trigger: nil))
+        }
+        timer.resume()
+        captchaTimer = timer
     }
 
     private func startPathMonitor() {

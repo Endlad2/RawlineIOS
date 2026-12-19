@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct RawlineApp: App {
@@ -19,6 +20,10 @@ struct RawlineApp: App {
                     .tabItem { Label("Журнал", systemImage: "doc.plaintext") }
             }
             .environmentObject(store)
+            .task {
+                // The tunnel tells about a captcha it waits for with a local notification.
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            }
             .environmentObject(vpn)
             .onChange(of: scenePhase) { phase in
                 if phase == .active { Task { await store.autoUpdateSubscriptions() } }

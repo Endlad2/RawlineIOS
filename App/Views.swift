@@ -85,6 +85,7 @@ struct ProfilesView: View {
     @State private var buildingGroup = false
     @State private var scanning = false
     @State private var importingFile = false
+    @State private var sharing: ShareTarget?
 
     var body: some View {
         NavigationStack {
@@ -158,6 +159,9 @@ struct ProfilesView: View {
                             .disabled(store.registeringWarp)
                         Button { buildingGroup = true } label: { Label("Цепочка или автовыбор", systemImage: "point.3.connected.trianglepath.dotted") }
                             .disabled(store.db.profiles.isEmpty)
+                        Divider()
+                        Button { sharing = store.exportBackup().map(ShareTarget.init) } label: { Label("Сохранить резервную копию", systemImage: "square.and.arrow.up") }
+                        Button { importingFile = true } label: { Label("Восстановить (.json, .rwlbackup)", systemImage: "clock.arrow.circlepath") }
                     } label: { Image(systemName: "plus") }
                 }
             }
@@ -169,6 +173,7 @@ struct ProfilesView: View {
                 Text("Регистрирует бесплатное устройство в Cloudflare WARP и добавляет его как сервер.")
             }
             .sheet(isPresented: $buildingGroup) { GroupBuilderView() }
+            .sheet(item: $sharing) { target in ShareSheet(url: target.url) }
             .sheet(isPresented: $scanning) {
                 QRScannerView { code in Task { await store.importText(code) } }
             }
@@ -176,6 +181,7 @@ struct ProfilesView: View {
                 guard case .success(let urls) = result, let url = urls.first else { return }
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if store.restoreIfBackup(url) { return }
                 if let data = try? Data(contentsOf: url), data.count < 4 << 20 {
                     let text = String(decoding: data, as: UTF8.self)
                     Task { await store.importText(text) }

@@ -204,6 +204,14 @@ final class ProfileStore: ObservableObject {
         do { try settings.save() } catch { message = error.localizedDescription }
     }
 
+    /// Replaces everything at once (restoring a backup).
+    func replaceAll(database: ProfileDatabase, settings newSettings: VPNSettings) {
+        db = database
+        settings = newSettings
+        saveSettings()
+        persist()
+    }
+
     private func persist() {
         do { try db.save() } catch { message = error.localizedDescription }
         objectWillChange.send()
