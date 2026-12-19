@@ -219,22 +219,17 @@ func masterDNSProfile(d dnstLink) (Profile, error) {
 	default:
 		return Profile{}, fmt.Errorf("backend %q is not supported", d.backend)
 	}
-	var resolvers []string
-	for _, r := range d.resolvers {
-		if r = strings.TrimSpace(r); r != "" && !strings.Contains(r, "/") {
-			resolvers = append(resolvers, r)
-		}
-	}
-	if len(resolvers) == 0 {
-		resolvers = []string{"system"}
+	resolvers, err := masterDNSResolverList(d.resolvers)
+	if err != nil {
+		return Profile{}, err
 	}
 	out["resolvers"] = resolvers
 	return Profile{Name: d.tag, Type: "masterdns", Outbound: out}, nil
 }
 
 // dnsttResolvers turns resolver lines (system, host[:port], udp|tcp|tls|https://host[:port][/path])
-// into sing-box dnstt resolver objects; none means the system resolver. Address ranges are left
-// to the profile editor.
+// into sing-box dnstt resolver objects; none means the system resolver. A range of up to 256 hosts
+// becomes one UDP resolver per address.
 func dnsttResolvers(lines []string) ([]any, error) {
 	var out []any
 	for _, raw := range lines {
@@ -244,6 +239,18 @@ func dnsttResolvers(lines []string) ([]any, error) {
 			continue
 		case strings.EqualFold(line, "system"):
 			out = append(out, map[string]any{"type": "system"})
+			continue
+		}
+		if r, isRange, err := parseResolverRange(line); isRange {
+			if err == nil {
+				err = r.checkLimit(dnsttRangeHosts, line)
+			}
+			if err != nil {
+				return nil, err
+			}
+			for _, address := range r.addresses() {
+				out = append(out, udpResolver(address, r.port))
+			}
 			continue
 		}
 		scheme, rest, ok := strings.Cut(line, "://")
@@ -256,7 +263,7 @@ func dnsttResolvers(lines []string) ([]any, error) {
 			rest, path = rest[:i], rest[i:]
 		}
 		if path != "" && scheme != "https" {
-			return nil, fmt.Errorf("resolver %q: address ranges are not supported yet", line)
+			return nil, fmt.Errorf("resolver %q: bad address", line)
 		}
 		defaults := map[string]int{"udp": 53, "tcp": 53, "tls": 853, "https": 443}
 		port, ok := defaults[scheme]

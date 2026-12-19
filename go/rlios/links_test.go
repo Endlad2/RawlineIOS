@@ -362,3 +362,21 @@ func TestMasterDNSLinks(t *testing.T) {
 		t.Fatal("broken toml accepted")
 	}
 }
+
+func TestResolverRanges(t *testing.T) {
+	rs, err := dnsttResolvers([]string{"10.0.0.0/30:5353", "system", "[2001:db8::/126]:53"})
+	if err != nil || len(rs) != 6 || rs[0].(map[string]any)["server"] != "10.0.0.1" || rs[1].(map[string]any)["server_port"] != 5353 ||
+		rs[3].(map[string]any)["server"] != "2001:db8::1" {
+		t.Fatal(rs, err)
+	}
+	if _, err := dnsttResolvers([]string{"10.0.0.0/23"}); err == nil {
+		t.Fatal("512-host range accepted for DNSTT")
+	}
+	m, err := masterDNSResolverList([]string{"10.1.0.0/16:53", "1.1.1.1:53", "[2001:db8::/112]"})
+	if err != nil || m[0] != "10.1.0.0/16:53" || m[2] != "2001:db8::/112" {
+		t.Fatal(m, err)
+	}
+	if _, err := masterDNSResolverList([]string{"10.0.0.0/15"}); err == nil {
+		t.Fatal("too large MasterDNS range accepted")
+	}
+}

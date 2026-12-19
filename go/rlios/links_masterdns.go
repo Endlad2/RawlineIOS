@@ -73,17 +73,36 @@ func masterDNSCount(v string, lo, hi int) (int, bool) {
 	return n, err == nil && n >= lo && n <= hi
 }
 
-func masterDNSResolvers(lines []string) []string {
+// masterDNSResolverList: host[:port], system and ranges of up to 65536 hosts; URLs are DNSTT's only.
+func masterDNSResolverList(lines []string) ([]string, error) {
 	var out []string
-	for _, r := range lines {
-		if r = strings.TrimSpace(r); r != "" && !strings.Contains(r, "/") {
-			out = append(out, r)
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "" || strings.HasPrefix(line, "#"):
+			continue
+		case strings.EqualFold(line, "system"):
+			out = append(out, "system")
+			continue
+		case strings.Contains(line, "://"):
+			return nil, errors.New("MasterDNS: resolver " + line + " must be an address, not a URL")
 		}
+		if r, isRange, err := parseResolverRange(line); isRange {
+			if err == nil {
+				err = r.checkLimit(masterDNSRangeHosts, line)
+			}
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, r.text())
+			continue
+		}
+		out = append(out, line)
 	}
 	if len(out) == 0 {
 		out = []string{"system"}
 	}
-	return out
+	return out, nil
 }
 
 func parseMasterDNSLink(link string) (Profile, error) {
@@ -139,7 +158,11 @@ func parseMasterDNSYptun(text string) (Profile, error) {
 		return Profile{}, errors.New("MasterDNS: no domain")
 	}
 	out := masterDNSOut(domains, method, q["key"], "socks5")
-	out["resolvers"] = masterDNSResolvers(masterDNSSplit(q["resolvers"]))
+	resolvers, err := masterDNSResolverList(masterDNSSplit(q["resolvers"]))
+	if err != nil {
+		return Profile{}, err
+	}
+	out["resolvers"] = resolvers
 	if b, ok := masterDNSID(q["bal"], masterDNSBalancing, true); ok {
 		out["balancing_strategy"] = b
 	}
