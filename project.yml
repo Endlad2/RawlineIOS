@@ -35,6 +35,10 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
+      # Country flags as RawlineMobile draws them (flag-icons, assets/flags).
+      - path: Resources/Flags
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: RawlineTunnel
       - target: RawlineWidget
@@ -78,6 +82,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Rawline
+        UIAppFonts: [Geologica-Regular.ttf, Geologica-Medium.ttf, Geologica-Bold.ttf]
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

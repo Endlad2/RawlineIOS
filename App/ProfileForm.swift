@@ -30,11 +30,11 @@ struct ProfileFormFields: View {
         case .toggle:
             Toggle(field.label, isOn: Binding(
                 get: { (Self.value(object, field.path) as? Bool) ?? false },
-                set: { write(field, $0 ? true as Any? : nil) }))
+                set: { (on: Bool) in write(field, on ? true : nil) }))
         case .choice(let options):
             Picker(field.label, selection: Binding(
                 get: { Self.value(object, field.path).map { "\($0)" } ?? "" },
-                set: { write(field, $0.isEmpty ? nil : $0 as Any?) })) {
+                set: { (value: String) in write(field, value.isEmpty ? nil : value) })) {
                     Text("—").tag("")
                     ForEach(options, id: \.self) { Text($0).tag($0) }
                 }
@@ -46,15 +46,19 @@ struct ProfileFormFields: View {
         case .secret:
             SecureField(field.label, text: Binding(
                 get: { (Self.value(object, field.path) as? String) ?? "" },
-                set: { write(field, $0.isEmpty ? nil : $0 as Any?) }))
+                set: { (value: String) in write(field, value.isEmpty ? nil : value) }))
         case .text:
             TextField(field.label, text: Binding(
                 get: { (Self.value(object, field.path) as? String) ?? "" },
-                set: { write(field, $0.isEmpty ? nil : $0 as Any?) }))
+                set: { (value: String) in write(field, value.isEmpty ? nil : value) }))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
         }
     }
+
+    private func write(_ field: FormField, _ newValue: String?) { write(field, newValue.map { $0 as Any }) }
+
+    private func write(_ field: FormField, _ newValue: Bool?) { write(field, newValue.map { $0 as Any }) }
 
     private func write(_ field: FormField, _ newValue: Any?) {
         guard var object = Self.object(text) else { return }
@@ -88,7 +92,7 @@ struct ProfileFormFields: View {
         }
         var child = object[first] as? [String: Any] ?? [:]
         set(&child, Array(path.dropFirst()), value)
-        object[first] = child.isEmpty ? nil : child as Any?
+        object[first] = child.isEmpty ? nil : child
     }
 
     // MARK: Fields per type

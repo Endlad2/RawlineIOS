@@ -293,6 +293,12 @@ final class ProfileStore: ObservableObject {
         }
     }
 
+    /// Forgets the ping and exit-IP results shown on the rows (RawlineMobile's "Clear test results").
+    func clearLatency() {
+        latency = [:]
+        exitInfo = [:]
+    }
+
     func stopTests() {
         RliosStopURLTests()
     }

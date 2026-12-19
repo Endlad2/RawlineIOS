@@ -1,3 +1,4 @@
+import RawlineCore
 import SwiftUI
 
 /// WDTT Plus server admin (RawlineMobile's WdttPlusAdmin screens): accesses with their links, device reset,
@@ -29,22 +30,8 @@ struct WdttPlusAdminView: View {
 
     var body: some View {
         List {
-            Section {
-                if accesses.isEmpty, !loading { Text("Доступов нет").foregroundStyle(.secondary) }
-                ForEach(accesses.indices, id: \.self) { i in row(accesses[i]) }
-            } footer: {
-                if let message { Text(message) }
-            }
-            Section("Новый доступ") {
-                TextField("Имя", text: $label)
-                TextField("Хеши VK через запятую", text: $hashes).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Stepper("Дней: \(days == 0 ? "без срока" : "\(days)")", value: $days, in: 0...365, step: days < 30 ? 1 : 30)
-                Button("Создать") {
-                    let (l, h, d) = (label, hashes, days)
-                    call { var e: NSError?; _ = RliosWdttPlusAdminCreate(json, l, h, d, "", &e); if let e { throw e } }
-                    label = ""
-                }.disabled(loading)
-            }
+            accessSection
+            createSection
             Section {
                 NavigationLink("Настройки сервера") { WdttPlusSettingsView(server: server, info: info) }
                 NavigationLink("Резервные копии") { WdttPlusBackupsView(server: server) }
@@ -70,6 +57,30 @@ struct WdttPlusAdminView: View {
             }
             Button("Отмена", role: .cancel) { editing = nil }
         }
+    }
+
+    private var accessSection: some View {
+        Section {
+            if accesses.isEmpty, !loading { Text("Доступов нет").foregroundStyle(.secondary) }
+            ForEach(accesses.indices, id: \.self) { i in row(accesses[i]) }
+        } footer: {
+            if let message { Text(message) }
+        }
+    }
+
+    private var createSection: some View {
+        Section("Новый доступ") {
+            TextField("Имя", text: $label)
+            TextField("Хеши VK через запятую", text: $hashes).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Stepper("Дней: \(days == 0 ? "без срока" : "\(days)")", value: $days, in: 0...365, step: days < 30 ? 1 : 30)
+            Button("Создать") { create() }.disabled(loading)
+        }
+    }
+
+    private func create() {
+        let (l, h, d, j) = (label, hashes, days, json)
+        call { var e: NSError?; _ = RliosWdttPlusAdminCreate(j, l, h, d, "", &e); if let e { throw e } }
+        label = ""
     }
 
     @ViewBuilder private func row(_ a: [String: Any]) -> some View {
@@ -207,14 +218,13 @@ struct WdttPlusBackupsView: View {
                 Stepper("Хранить: \(retention)", value: $retention, in: 2...90)
                 Button("Применить") { run("configure") }
             }
-            Section("Копии") {
+            Section {
                 ForEach(backups.indices, id: \.self) { i in
                     let b = backups[i]
                     let id = b["id"] as? String ?? ""
                     VStack(alignment: .leading) {
                         Text(id).font(.caption.monospaced())
-                        Text([b["reason"] as? String, b["created_at"].map { "\($0)" }, b["verified"] as? Bool == true ? "проверена" : nil]
-                            .compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
+                        Text(Self.details(b)).font(.caption2).foregroundStyle(.secondary)
                     }
                     .contextMenu {
                         Button("Проверить") { run("verify", id: id) }
@@ -222,12 +232,24 @@ struct WdttPlusBackupsView: View {
                     }
                 }
                 Button("Создать копию сейчас") { run("create") }
-            } footer: { if let message { Text(message) } }
+            } header: {
+                Text("Копии")
+            } footer: {
+                if let message { Text(message) }
+            }
         }
         .navigationTitle("Резервные копии")
         .overlay { if working { ProgressView() } }
         .disabled(working)
         .task { run("status") }
+    }
+
+    static func details(_ b: [String: Any]) -> String {
+        var parts: [String] = []
+        if let reason = b["reason"] as? String { parts.append(reason) }
+        if let created = b["created_at"] { parts.append("\(created)") }
+        if b["verified"] as? Bool == true { parts.append("проверена") }
+        return parts.joined(separator: " · ")
     }
 
     private var backups: [[String: Any]] { status["backups"] as? [[String: Any]] ?? [] }

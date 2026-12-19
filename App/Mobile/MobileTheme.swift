@@ -1,0 +1,388 @@
+import SwiftUI
+import UIKit
+
+/// RawlineMobile's look (MobileStyle, MobilePalette, MobileGlass): the neutral style (true black at night, white by day),
+/// grey and pastel, the Geologica font and the glass rows and cards every screen is built from.
+enum MobileStyle: String, CaseIterable, Identifiable {
+    case neutral, grey, pastel
+    var id: String { rawValue }
+    var title: LocalizedStringKey {
+        switch self {
+        case .neutral: return "Классический"
+        case .grey: return "Серый"
+        case .pastel: return "Пастельный"
+        }
+    }
+}
+
+/// The app's night mode, as Android's Theme setting: follow the system, always light or always dark.
+enum MobileNight: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var title: LocalizedStringKey {
+        switch self {
+        case .system: return "Как в системе"
+        case .light: return "Светлая"
+        case .dark: return "Тёмная"
+        }
+    }
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+private func rgb(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 255) -> Color {
+    Color(.sRGB, red: r / 255, green: g / 255, blue: b / 255, opacity: a / 255)
+}
+
+/// MobilePalette for one style and scheme.
+struct MobilePalette {
+    let style: MobileStyle
+    let dark: Bool
+
+    var pastel: Bool { style == .pastel }
+    var grey: Bool { style == .grey }
+    /// Android's "light": neither OLED nor night.
+    var light: Bool { !dark && !grey }
+    var oled: Bool { dark && !pastel && !grey }
+
+    static let lilac = rgb(0x7C, 0x6B, 0xF2)
+
+    var background: Color {
+        if pastel && light { return rgb(255, 228, 214) }
+        if pastel { return rgb(22, 20, 31) }
+        if grey { return rgb(35, 37, 41) }
+        return light ? .white : .black
+    }
+    var surface: Color {
+        if pastel && light { return .white }
+        if pastel { return rgb(42, 36, 62) }
+        return light ? rgb(255, 255, 255, 190) : rgb(255, 255, 255, 18)
+    }
+    var solid: Color {
+        if pastel && light { return rgb(255, 247, 252) }
+        if pastel { return rgb(36, 31, 51) }
+        if grey { return rgb(45, 48, 53) }
+        return light ? rgb(243, 243, 246) : rgb(21, 21, 24)
+    }
+    var text: Color {
+        if pastel && light { return rgb(0x1B, 0x1C, 0x2A) }
+        if pastel { return rgb(0xF4, 0xF2, 0xFA) }
+        if grey { return rgb(241, 242, 244) }
+        return light ? rgb(10, 10, 11) : rgb(245, 245, 247)
+    }
+    var muted: Color {
+        if pastel && light { return rgb(110, 108, 136) }
+        if pastel { return rgb(176, 170, 198) }
+        if grey { return rgb(173, 177, 184) }
+        return light ? rgb(105, 105, 112) : rgb(142, 142, 150)
+    }
+    /// The darker field inside a card.
+    var well: Color {
+        if pastel && light { return rgb(124, 107, 242, 18) }
+        if pastel { return rgb(255, 255, 255, 28) }
+        return light ? rgb(0, 0, 0, 16) : rgb(255, 255, 255, 20)
+    }
+    var frosted: Color {
+        if pastel && light { return rgb(255, 250, 252, 248) }
+        if pastel { return rgb(24, 20, 36, 248) }
+        if grey { return rgb(35, 37, 41, 248) }
+        return light ? rgb(250, 250, 252, 248) : rgb(0, 0, 0, 248)
+    }
+    var outline: Color { muted.opacity(55 / 255) }
+    var accent: Color { pastel ? Self.lilac : text }
+    /// Ping colours of the rows (RawlineMobile's latency text).
+    var good: Color { rgb(76, 175, 80) }
+    var fair: Color { rgb(255, 160, 0) }
+    var bad: Color { rgb(229, 57, 53) }
+
+    // Corner radii (dp = pt).
+    static let row: CGFloat = 20
+    static let card: CGFloat = 28
+    static let wellRadius: CGFloat = 18
+
+    /// The glass body of a row or card: lighter at the top, one thin rim (MobileGlass).
+    func glassBody(tint: Color? = nil) -> LinearGradient {
+        let high: Color, low: Color
+        if let tint {
+            high = tint.opacity((pastel && light ? 88 : pastel ? 96 : light ? 36 : 44) / 255)
+            low = tint.opacity((pastel && light ? 48 : pastel ? 64 : light ? 20 : 26) / 255)
+        } else if pastel && light {
+            high = rgb(255, 255, 255, 248); low = rgb(255, 250, 252, 242)
+        } else if pastel {
+            high = rgb(54, 46, 82, 236); low = rgb(36, 40, 70, 230)
+        } else if light {
+            high = rgb(255, 255, 255, 205); low = rgb(248, 248, 250, 160)
+        } else {
+            high = rgb(255, 255, 255, 15); low = rgb(255, 255, 255, 9)
+        }
+        return LinearGradient(colors: [high, low], startPoint: .top, endPoint: .bottom)
+    }
+
+    func glassRim(tint: Color? = nil) -> LinearGradient {
+        let line = tint ?? (pastel ? .white : light ? .black : .white)
+        let top: Double = tint != nil ? 90 : pastel && light ? 200 : pastel ? 56 : light ? 20 : 30
+        let bottom: Double = tint != nil ? 50 : pastel && light ? 70 : pastel ? 24 : light ? 12 : 14
+        return LinearGradient(colors: [line.opacity(top / 255), line.opacity(bottom / 255)], startPoint: .top, endPoint: .bottom)
+    }
+}
+
+private struct PaletteKey: EnvironmentKey {
+    static let defaultValue = MobilePalette(style: .neutral, dark: true)
+}
+
+extension EnvironmentValues {
+    var palette: MobilePalette {
+        get { self[PaletteKey.self] }
+        set { self[PaletteKey.self] = newValue }
+    }
+}
+
+/// Puts the palette of the chosen style and the current scheme into the environment, with the matching background.
+struct MobileThemed: ViewModifier {
+    @AppStorage("uiStyle") private var style = MobileStyle.neutral.rawValue
+    @AppStorage("nightMode") private var night = MobileNight.system.rawValue
+    @Environment(\.colorScheme) private var system
+
+    func body(content: Content) -> some View {
+        let night = MobileNight(rawValue: night) ?? .system
+        let dark = night.scheme.map { $0 == .dark } ?? (system == .dark)
+        let palette = MobilePalette(style: MobileStyle(rawValue: style) ?? .neutral, dark: dark)
+        content
+            .environment(\.palette, palette)
+            // Grey is always dark; otherwise the chosen theme, or the system's when it follows the system.
+            .preferredColorScheme(palette.grey ? .dark : night.scheme)
+            .tint(palette.accent)
+            .font(.geologica(16))
+    }
+}
+
+extension View {
+    func mobileThemed() -> some View { modifier(MobileThemed()) }
+}
+
+extension Font {
+    /// Geologica, the font every RawlineMobile screen uses (res/font/geologica.xml).
+    static func geologica(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        let name: String
+        switch weight {
+        case .bold, .heavy, .black, .semibold: name = "Geologica-Bold"
+        case .medium: name = "Geologica-Medium"
+        default: name = "Geologica-Regular"
+        }
+        return .custom(name, size: size, relativeTo: .body)
+    }
+}
+
+/// A row or card in glass (MobilePalette.rowShape / cardShape); pastel draws a solid plate with a soft shadow.
+struct GlassShape: ViewModifier {
+    @Environment(\.palette) private var palette
+    var radius: CGFloat = MobilePalette.row
+    var tint: Color?
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content.background {
+            ZStack {
+                if palette.pastel && tint == nil {
+                    shape.fill(Color(.sRGB, red: 60 / 255, green: 36 / 255, blue: 100 / 255, opacity: palette.light ? 28 / 255 : 64 / 255))
+                        .offset(y: 5)
+                }
+                shape.fill(palette.glassBody(tint: tint))
+                shape.strokeBorder(palette.glassRim(tint: tint), lineWidth: 0.75)
+            }
+        }
+    }
+}
+
+extension View {
+    func glass(_ radius: CGFloat = MobilePalette.row, tint: Color? = nil) -> some View {
+        modifier(GlassShape(radius: radius, tint: tint))
+    }
+}
+
+/// The round glass buttons of the home screen's top bar and the plus beside the group picker.
+struct GlassIconButton: View {
+    @Environment(\.palette) private var palette
+    let symbol: String
+    var size: CGFloat = 62
+    var symbolSize: CGFloat = 22
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: symbolSize, weight: .regular))
+                .foregroundStyle(palette.text)
+                .frame(width: size, height: size)
+                .glass(size / 2)
+        }
+        .buttonStyle(PressScale())
+    }
+}
+
+/// The small square buttons beside a list's title (ping, refresh, more): an outline, no fill (subscriptionActionShape).
+struct OutlineIconButton: View {
+    @Environment(\.palette) private var palette
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(palette.text)
+                .frame(width: 46, height: 46)
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.outline, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+    }
+}
+
+/// Android's pressed state: a slight shrink instead of a highlight.
+struct PressScale: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// A screen's background: the palette's colour edge to edge.
+struct MobileScreen<Content: View>: View {
+    @Environment(\.palette) private var palette
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            palette.background.ignoresSafeArea()
+            content()
+        }
+        .foregroundStyle(palette.text)
+    }
+}
+
+/// One settings-style row: an icon in a rounded well, a bold title, a chevron (MobileSettingsStyle).
+struct MobileMenuRow: View {
+    @Environment(\.palette) private var palette
+    let symbol: String
+    let title: LocalizedStringKey
+    var subtitle: String?
+    var chevron = true
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 20))
+                .foregroundStyle(palette.text)
+                .frame(width: 40, height: 40)
+                .background(palette.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.geologica(17, .bold)).foregroundStyle(palette.text)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.geologica(13)).foregroundStyle(palette.muted).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 8)
+            if chevron {
+                Image(systemName: "chevron.right").font(.system(size: 17, weight: .regular)).foregroundStyle(palette.muted)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(minHeight: 66)
+        .glass(MobilePalette.card)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A sheet of actions as RawlineMobile's MobileSheetDialog: a title and glass rows, each with an icon.
+struct MobileActionSheet: View {
+    struct Action: Identifiable {
+        let id = UUID()
+        let symbol: String
+        let title: LocalizedStringKey
+        var destructive = false
+        let run: () -> Void
+    }
+
+    @Environment(\.palette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let actions: [Action]
+
+    var body: some View {
+        MobileScreen {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(title).font(.geologica(22, .bold)).padding(.horizontal, 20).padding(.top, 28).padding(.bottom, 8)
+                    ForEach(actions) { action in
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { action.run() }
+                        } label: {
+                            HStack(spacing: 18) {
+                                Image(systemName: action.symbol).font(.system(size: 22)).frame(width: 32)
+                                Text(action.title).font(.geologica(19, .bold))
+                                Spacer()
+                            }
+                            .foregroundStyle(action.destructive ? palette.bad : palette.text)
+                            .padding(.horizontal, 20)
+                            .frame(height: 68)
+                            .glass(MobilePalette.card)
+                        }
+                        .buttonStyle(PressScale())
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 24)
+            }
+        }
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Country flags as RawlineMobile draws them (MobileCountryFlags): the first flag emoji in a name, a picture from
+/// flag-icons when there is one, else the emoji itself.
+enum CountryFlags {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    /// The first flag in a name and the name without it.
+    static func split(_ name: String) -> (flag: String?, rest: String) {
+        var scalars = Array(name.unicodeScalars)
+        for i in 0..<max(0, scalars.count - 1) {
+            let a = scalars[i].value, b = scalars[i + 1].value
+            if (0x1F1E6...0x1F1FF).contains(a), (0x1F1E6...0x1F1FF).contains(b) {
+                let flag = String(String.UnicodeScalarView(scalars[i...i + 1]))
+                scalars.removeSubrange(i...i + 1)
+                let rest = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+                return (flag, rest.isEmpty ? name : rest)
+            }
+        }
+        return (nil, name)
+    }
+
+    /// The ISO code of a regional-indicator flag ("🇫🇮" → "fi").
+    static func code(_ flag: String) -> String? {
+        let letters = flag.unicodeScalars.compactMap { s -> Character? in
+            guard (0x1F1E6...0x1F1FF).contains(s.value) else { return nil }
+            return Character(UnicodeScalar(s.value - 0x1F1E6 + 97)!)
+        }
+        return letters.count == 2 ? String(letters) : nil
+    }
+
+    static func image(_ code: String) -> UIImage? {
+        if let hit = cache.object(forKey: code as NSString) { return hit }
+        guard let url = Bundle.main.url(forResource: code, withExtension: "png", subdirectory: "Flags"),
+              let image = UIImage(contentsOfFile: url.path) else { return nil }
+        cache.setObject(image, forKey: code as NSString)
+        return image
+    }
+}

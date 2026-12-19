@@ -179,7 +179,9 @@ struct StatsView: View {
             }
         }
         .searchable(text: $filter, prompt: "Адрес")
+        .mobileForm()
         .navigationTitle("Статистика")
+        .toolbar(.visible, for: .navigationBar)
         .toolbar {
             if store.settings.dashboard {
                 NavigationLink { DashboardView() } label: { Image(systemName: "gauge.with.dots.needle.67percent") }

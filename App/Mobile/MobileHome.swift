@@ -1,0 +1,719 @@
+import PhotosUI
+import RawlineCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// RawlineMobile's home screen (MobileHomeFragment, the new style): the corner menu and settings, the group picker and
+/// the plus, the connect orb with its captions, the current connection's check and speed, then the chosen group's
+/// servers as glass rows with their swipe actions.
+struct MobileHomeView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @EnvironmentObject private var vpn: VPNController
+    @Environment(\.palette) private var palette
+    /// "" for the user's own servers, else a subscription's id.
+    @AppStorage("homeGroup") private var groupID = ""
+    @AppStorage("pinnedProfiles") private var pinnedRaw = ""
+
+    @StateObject private var stats = StatsModel()
+    @State private var path = NavigationPath()
+    @State private var memory: TunnelMemory?
+    @State private var transports: [TransportState] = []
+    @State private var captcha: CaptchaRequest?
+    @State private var openConnect: OpenConnectChallenge?
+    @State private var dismissedOpenConnect = ""
+    @State private var showingImport = false
+    @State private var importText = ""
+    @State private var editing: EditorTarget?
+    @State private var testingServer: StoredProfile?
+    @State private var checkingHashes: StoredProfile?
+    @State private var sharingQR: StoredProfile?
+    @State private var choosingWarp = false
+    @State private var buildingGroup = false
+    @State private var scanning = false
+    @State private var qrPhoto: PhotosPickerItem?
+    @State private var pickingQRPhoto = false
+    @State private var importingFile = false
+    @State private var sharing: ShareTarget?
+    @State private var groupMenu = false
+    @State private var openSwipe: UUID?
+    @State private var confirmDelete: StoredProfile?
+
+    enum Route: Hashable { case settings, routing, subscriptions, stats, logs, subscription(UUID) }
+
+    private var subscription: Subscription? { store.db.subscriptions.first { $0.id.uuidString == groupID } }
+    private var groupTitle: String { subscription?.name ?? String(localized: "Список серверов") }
+    private var pinned: Set<String> { Set(pinnedRaw.split(separator: ",").map(String.init)) }
+
+    private var profiles: [StoredProfile] {
+        let list = store.db.profiles.filter { ($0.group ?? "") == groupID }
+        let pins = pinned
+        return list.filter { pins.contains($0.id.uuidString) } + list.filter { !pins.contains($0.id.uuidString) }
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            MobileScreen {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        topBar.padding(.top, 8)
+                        groupBar.padding(.top, 14)
+                        orb
+                        connectionLine
+                        groupHeader
+                        rows
+                        if let error = vpn.lastError {
+                            Text(error).font(.geologica(13)).foregroundStyle(palette.bad).multilineTextAlignment(.center)
+                                .padding(.horizontal, 24).padding(.top, 12)
+                        }
+                        ForEach(transports, id: \.self) { state in
+                            Text(state.text).font(.geologica(12)).monospacedDigit()
+                                .foregroundStyle(state.error.isEmpty ? palette.muted : palette.bad)
+                        }
+                        if let memory { Text(memory.text).font(.geologica(12)).monospacedDigit().foregroundStyle(palette.muted).padding(.top, 4) }
+                        Spacer(minLength: 40)
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .settings: MobileSettingsView()
+                case .routing: MobileRoutingView()
+                case .subscriptions: MobileSubscriptionsView()
+                case .stats: StatsView()
+                case .logs: LogView()
+                case .subscription(let id):
+                    if let sub = store.db.subscriptions.first(where: { $0.id == id }) { SubscriptionView(sub: sub) }
+                }
+            }
+            .task(id: vpn.status) { await poll() }
+            .onChange(of: vpn.status) { status in
+                if status == .connected, store.settings.stats { stats.start(secret: store.settings.apiSecret) } else { stats.stop() }
+            }
+            .onAppear {
+                if vpn.status == .connected, store.settings.stats { stats.start(secret: store.settings.apiSecret) }
+                if !groupID.isEmpty, subscription == nil { groupID = "" }
+            }
+            .modifier(importSheets)
+            .sheet(isPresented: $groupMenu) { groupSheet }
+            .sheet(item: $openConnect) { challenge in
+                OpenConnectAuthView(challenge: challenge) { values, cancel in
+                    dismissedOpenConnect = challenge.challenge.id
+                    openConnect = nil
+                    Task {
+                        if let error = await vpn.replyOpenConnectAuth(challenge, values: values, cancel: cancel) { vpn.lastError = error }
+                    }
+                }
+            }
+            .sheet(item: $captcha) { request in
+                CaptchaView(request: request) { result in
+                    captcha = nil
+                    Task { await vpn.submitCaptcha(result) }
+                }
+            }
+            .confirmationDialog("Удалить сервер?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                                titleVisibility: .visible) {
+                Button("Удалить", role: .destructive) {
+                    if let p = confirmDelete, let i = store.db.profiles.firstIndex(of: p) { store.delete(at: IndexSet(integer: i), in: store.db.profiles) }
+                    confirmDelete = nil
+                }
+            } message: { Text(confirmDelete?.name ?? "") }
+            .overlay(alignment: .bottom) { toast }
+        }
+    }
+
+    // MARK: top
+
+    private var topBar: some View {
+        HStack {
+            Menu {
+                Button { go(.routing) } label: { Label("Быстрое переключение маршрутизации", systemImage: "arrow.triangle.branch") }
+                Button { go(.subscriptions) } label: { Label("Подписки и группы", systemImage: "list.bullet.rectangle") }
+                Button { go(.stats) } label: { Label("Скорость и соединения", systemImage: "chart.xyaxis.line") }
+                Button { go(.logs) } label: { Label("Журнал", systemImage: "doc.plaintext") }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 22, weight: .semibold)).foregroundStyle(palette.text)
+                    .frame(width: 62, height: 62).glass(31)
+            }
+            Spacer()
+            Text("Rawline").font(.geologica(22, .bold))
+            Spacer()
+            GlassIconButton(symbol: "gearshape", symbolSize: 26) { go(.settings) }
+        }
+    }
+
+    private var groupBar: some View {
+        HStack(spacing: 10) {
+            Button { groupMenu = true } label: {
+                HStack {
+                    Text(groupTitle).font(.geologica(19, .bold)).lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.system(size: 18)).foregroundStyle(palette.text)
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 62)
+                .glass(31)
+            }
+            .buttonStyle(PressScale())
+            Menu { addMenu } label: {
+                Image(systemName: "plus").font(.system(size: 26, weight: .light)).foregroundStyle(palette.text)
+                    .frame(width: 62, height: 62).glass(31)
+            }
+        }
+    }
+
+    @ViewBuilder private var addMenu: some View {
+        Button { if let text = UIPasteboard.general.string { Task { await store.importText(text) } } } label: { Label("Из буфера обмена", systemImage: "doc.on.clipboard") }
+        Button { scanning = true } label: { Label("Сканировать QR", systemImage: "qrcode.viewfinder") }
+        Button { pickingQRPhoto = true } label: { Label("QR с фото", systemImage: "photo") }
+        Button { importingFile = true } label: { Label("Из файла", systemImage: "doc") }
+        Button { showingImport = true } label: { Label("Ввести ссылку или подписку", systemImage: "link") }
+        Button { editing = EditorTarget(profile: nil) } label: { Label("Вручную", systemImage: "square.and.pencil") }
+        Button { choosingWarp = true } label: { Label("Cloudflare WARP", systemImage: "cloud") }.disabled(store.registeringWarp)
+        Button { buildingGroup = true } label: { Label("Цепочка или автовыбор", systemImage: "point.3.connected.trianglepath.dotted") }
+            .disabled(store.db.profiles.isEmpty)
+        Button {
+            UIPasteboard.general.string = "[" + store.db.profiles.map(\.json).joined(separator: ",") + "]"
+            store.message = String(localized: "JSON всех серверов скопирован")
+        } label: { Label("Копировать JSON всех", systemImage: "curlybraces") }
+    }
+
+    private var groupSheet: some View {
+        MobileScreen {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Группы").font(.geologica(22, .bold)).padding(.horizontal, 6).padding(.top, 28).padding(.bottom, 6)
+                    groupChoice(id: "", title: String(localized: "Список серверов"), count: store.db.profiles.filter { $0.group == nil }.count)
+                    ForEach(store.db.subscriptions) { sub in
+                        groupChoice(id: sub.id.uuidString, title: sub.name, count: store.db.profiles.filter { $0.group == sub.id.uuidString }.count)
+                    }
+                    HStack(spacing: 12) {
+                        Button { groupMenu = false; showingImport = true } label: {
+                            Text("Добавить подписку").font(.geologica(15, .bold)).frame(maxWidth: .infinity).frame(height: 52).glass()
+                        }
+                        Button { groupMenu = false; go(.subscriptions) } label: {
+                            Text("Управление").font(.geologica(15, .bold)).frame(maxWidth: .infinity).frame(height: 52).glass()
+                        }
+                    }
+                    .buttonStyle(PressScale())
+                    .foregroundStyle(palette.text)
+                    .padding(.top, 6)
+                }
+                .padding(.horizontal, 14)
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func groupChoice(id: String, title: String, count: Int) -> some View {
+        Button { groupID = id; groupMenu = false } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.geologica(17, .bold))
+                    Text("Серверов: \(count)").font(.geologica(13)).foregroundStyle(palette.muted)
+                }
+                Spacer()
+                if id == groupID { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+            }
+            .padding(.horizontal, 18).frame(height: 66)
+            .glass(MobilePalette.row, tint: id == groupID ? palette.accent : nil)
+        }
+        .buttonStyle(PressScale())
+        .foregroundStyle(palette.text)
+    }
+
+    // MARK: orb
+
+    private var connected: Bool { vpn.status == .connected }
+    private var connecting: Bool { [.connecting, .reasserting, .disconnecting].contains(vpn.status) }
+
+    private var orb: some View {
+        VStack(spacing: 6) {
+            Button(action: toggle) {
+                OrbView(connected: connected, connecting: connecting).frame(width: 240, height: 240)
+            }
+            .buttonStyle(PressScale())
+            .disabled(store.selected == nil || store.selected?.supported == false)
+            .padding(.top, 10)
+            .padding(.bottom, -38)
+            Text(connected ? String(localized: "Подключено") : connecting ? vpn.status.title : String(localized: "Нажмите, чтобы подключиться"))
+                .font(.geologica(16)).foregroundStyle(palette.muted)
+            if connected, let since = vpn.connectedDate {
+                TimelineView(.periodic(from: since, by: 1)) { context in
+                    Text(Self.elapsed(context.date.timeIntervalSince(since))).font(.geologica(21, .bold)).monospacedDigit()
+                }
+            }
+            if let selected = store.selected {
+                let group = selected.group.flatMap { g in store.db.subscriptions.first { $0.id.uuidString == g }?.name } ?? String(localized: "Список серверов")
+                (Text(group).foregroundColor(palette.muted) + Text("  ·  ").foregroundColor(palette.muted) + Text(CountryFlags.split(selected.name).rest))
+                    .font(.geologica(15)).lineLimit(2).multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    static func elapsed(_ t: TimeInterval) -> String {
+        let s = max(0, Int(t))
+        return String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+    }
+
+    @ViewBuilder private var connectionLine: some View {
+        HStack(alignment: .center) {
+            if connected, let selected = store.selected {
+                Button { store.ipTest(selected) } label: {
+                    Text(store.exitInfo[selected.id] ?? String(localized: "Проверить текущее соединение"))
+                        .font(.geologica(15)).foregroundStyle(palette.muted).multilineTextAlignment(.leading)
+                }
+                Spacer()
+                Label(Self.rate(stats.down), systemImage: "arrow.down").font(.geologica(15)).foregroundStyle(palette.muted).monospacedDigit()
+                Spacer().frame(width: 28)
+                Label(Self.rate(stats.up), systemImage: "arrow.up").font(.geologica(15)).foregroundStyle(palette.muted).monospacedDigit()
+            }
+        }
+        .labelStyle(TightLabel())
+        .padding(.horizontal, 12)
+        .frame(minHeight: connected ? 52 : 40)
+    }
+
+    static func rate(_ bytes: Double) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .binary).replacingOccurrences(of: "bytes", with: "B") + "/s"
+    }
+
+    // MARK: group
+
+    private var groupHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(groupTitle).font(.geologica(25))
+                    if let updated = subscription?.updated {
+                        Text(updated.formatted(date: .numeric, time: .shortened)).font(.geologica(13)).foregroundStyle(palette.muted)
+                    }
+                    if let error = subscription?.lastError {
+                        Text(error).font(.geologica(12)).foregroundStyle(palette.bad).lineLimit(2)
+                    }
+                }
+                .padding(.leading, 18)
+                Spacer()
+                if let subscription {
+                    OutlineIconButton(symbol: "arrow.triangle.2.circlepath") { Task { await store.update(subscription) } }
+                }
+                if store.testing {
+                    Button { store.stopTests() } label: {
+                        ProgressView().frame(width: 46, height: 46)
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.outline))
+                    }
+                } else {
+                    OutlineIconButton(symbol: "gauge.with.dots.needle.33percent") { store.testAll() }
+                }
+                Menu { groupActions } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).foregroundStyle(palette.text)
+                        .frame(width: 46, height: 46)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.outline, lineWidth: 1))
+                }
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch").font(.system(size: 14)).rotationEffect(.degrees(180))
+                Text(routingText).font(.geologica(14))
+            }
+            .foregroundStyle(palette.muted)
+            .padding(.leading, 22)
+            .onTapGesture { go(.routing) }
+            if let info = subscription?.info { quota(info) }
+        }
+        .padding(.top, 18)
+    }
+
+    private var routingText: String {
+        if let sub = subscription, sub.route != nil, sub.useRoute != false { return String(localized: "Маршрутизация: провайдера") }
+        if store.settings.directRU { return String(localized: "Маршрутизация: Россия напрямую") }
+        return String(localized: "Маршрутизация: По умолчанию")
+    }
+
+    @ViewBuilder private func quota(_ info: SubscriptionInfo) -> some View {
+        HStack(spacing: 8) {
+            if let web = info.webURL ?? info.supportURL, let url = URL(string: web), ["http", "https"].contains(url.scheme ?? "") {
+                Link(destination: url) { Image(systemName: "info.circle").font(.system(size: 22)) }.foregroundStyle(palette.text)
+            } else {
+                Image(systemName: "info.circle").font(.system(size: 22))
+            }
+            Text(Self.usage(info)).font(.geologica(13)).frame(maxWidth: .infinity).frame(height: 30)
+                .overlay(RoundedRectangle(cornerRadius: MobilePalette.row).strokeBorder(palette.outline))
+        }
+        .padding(.horizontal, 10)
+        if let expire = info.expire, expire > 0 {
+            Text("Истекает: \(Date(timeIntervalSince1970: TimeInterval(expire)).formatted(date: .long, time: .omitted))")
+                .font(.geologica(13)).foregroundStyle(palette.muted).padding(.horizontal, 8)
+        }
+        if let announce = info.announce, !announce.isEmpty {
+            Text(announce).font(.geologica(13)).foregroundStyle(palette.muted).lineLimit(3).padding(.horizontal, 8)
+        }
+    }
+
+    static func usage(_ info: SubscriptionInfo) -> String {
+        guard info.hasQuota == true else { return String(localized: "Трафик неизвестен") }
+        let used = ByteCountFormatter.string(fromByteCount: (info.upload ?? 0) + (info.download ?? 0), countStyle: .binary)
+        let total = (info.total ?? 0) > 0 ? ByteCountFormatter.string(fromByteCount: info.total!, countStyle: .binary) : "∞"
+        return "\(used) / \(total)"
+    }
+
+    @ViewBuilder private var groupActions: some View {
+        if let subscription {
+            Button { Task { await store.update(subscription) } } label: { Label("Обновить подписку", systemImage: "arrow.triangle.2.circlepath") }
+        }
+        Button { store.testAll() } label: { Label("Тест задержки", systemImage: "gauge.with.dots.needle.33percent") }
+        if let subscription {
+            Button { go(.subscription(subscription.id)) } label: { Label("Настройки", systemImage: "gearshape") }
+        }
+        Button { store.clearLatency() } label: { Label("Очистить результаты тестов", systemImage: "gauge.with.dots.needle.0percent") }
+        if let subscription {
+            Button(role: .destructive) { store.removeSubscription(subscription); groupID = "" } label: { Label("Удалить", systemImage: "trash") }
+        }
+    }
+
+    // MARK: rows
+
+    private var rows: some View {
+        VStack(spacing: 6) {
+            if profiles.isEmpty {
+                Text(subscription == nil ? "Добавьте сервер кнопкой «+»" : "В подписке нет серверов")
+                    .font(.geologica(15)).foregroundStyle(palette.muted).padding(.top, 28)
+            }
+            ForEach(profiles) { profile in
+                SwipeRow(id: profile.id, open: $openSwipe, leading: [
+                    .init(symbol: "gauge.with.dots.needle.33percent", color: Color(red: 36 / 255, green: 171 / 255, blue: 85 / 255)) { testingServer = profile },
+                    .init(symbol: "globe", color: Color(red: 78 / 255, green: 110 / 255, blue: 171 / 255)) { store.ipTest(profile) },
+                    .init(symbol: "arrowshape.turn.up.right", color: Color(red: 60 / 255, green: 132 / 255, blue: 190 / 255)) { sharingQR = profile },
+                ], trailing: [
+                    .init(symbol: "pin", color: Color(red: 201 / 255, green: 140 / 255, blue: 40 / 255)) { togglePin(profile) },
+                    .init(symbol: "trash", color: Color(red: 220 / 255, green: 66 / 255, blue: 61 / 255)) { confirmDelete = profile },
+                ]) {
+                    ServerRow(profile: profile, selected: profile.id == store.selected?.id, latency: store.latency[profile.id],
+                              exitInfo: store.exitInfo[profile.id], pinned: pinned.contains(profile.id.uuidString), testing: store.testing) {
+                        editing = EditorTarget(profile: profile)
+                    }
+                    .onTapGesture { store.select(profile) }
+                    .contextMenu { profileMenu(profile) }
+                }
+            }
+        }
+        .padding(.top, 10)
+    }
+
+    @ViewBuilder private func profileMenu(_ profile: StoredProfile) -> some View {
+        Button { editing = EditorTarget(profile: profile) } label: { Label("Изменить", systemImage: "pencil") }.disabled(profile.isGroup)
+        Button { store.ipTest(profile) } label: { Label("Узнать IP и страну", systemImage: "globe") }.disabled(!profile.supported)
+        Button { testingServer = profile } label: { Label("Скорость и сервисы", systemImage: "speedometer") }.disabled(!profile.supported)
+        if ["qwdtt", "wdttplus", "csqtt"].contains(profile.type), !RliosProfileHashes(profile.json).isEmpty {
+            Button { checkingHashes = profile } label: { Label("Проверить хеши", systemImage: "checkmark.shield") }
+        }
+        if let link = profile.link {
+            Button { UIPasteboard.general.string = link } label: { Label("Копировать ссылку", systemImage: "doc.on.doc") }
+            Button { sharingQR = profile } label: { Label("QR-код", systemImage: "qrcode") }
+        }
+        if VKAccountChoice.teamsTypes.contains(profile.type) {
+            Menu {
+                Button("Как в профиле (аккаунт или хеши)") { VKAccountChoice.set(nil, for: profile) }
+                Button("VK Teams — гостевые звонки") { VKAccountChoice.set(0, for: profile) }
+                ForEach(VKAccountStore.linked, id: \.slot) { account in
+                    Button(account.title) { VKAccountChoice.set(account.slot, for: profile) }
+                }
+            } label: { Label("Звонки VK", systemImage: "person.crop.circle") }
+        }
+        if profile.json.contains("\"account\":\"max\""), MAXAccountStore.shared.linkedSlots.count > 1 {
+            Menu {
+                Button("Первый привязанный") { MAXAccountChoice.set(nil, for: profile) }
+                ForEach(MAXAccountStore.shared.linkedSlots, id: \.self) { slot in
+                    Button("MAX \(slot): группа \(MAXAccountStore.shared.bindings[slot]?.group ?? "")") { MAXAccountChoice.set(slot, for: profile) }
+                }
+            } label: { Label("Аккаунт MAX", systemImage: "person.2.circle") }
+        }
+        Button { togglePin(profile) } label: {
+            Label(pinned.contains(profile.id.uuidString) ? "Открепить" : "Закрепить", systemImage: "pin")
+        }
+        Button(role: .destructive) { confirmDelete = profile } label: { Label("Удалить", systemImage: "trash") }
+    }
+
+    private func togglePin(_ profile: StoredProfile) {
+        var set = pinned
+        if set.contains(profile.id.uuidString) { set.remove(profile.id.uuidString) } else { set.insert(profile.id.uuidString) }
+        pinnedRaw = set.sorted().joined(separator: ",")
+    }
+
+    // MARK: misc
+
+    @ViewBuilder private var toast: some View {
+        if let message = store.message {
+            Text(message).font(.geologica(14)).foregroundStyle(palette.text)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(palette.frosted, in: RoundedRectangle(cornerRadius: MobilePalette.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: MobilePalette.card, style: .continuous).strokeBorder(palette.outline))
+                .padding(.horizontal, 16).padding(.bottom, 12)
+                .onTapGesture { store.message = nil }
+                .task(id: message) {
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    if store.message == message { store.message = nil }
+                }
+        }
+    }
+
+    private func go(_ route: Route) { path.append(route) }
+
+    private func toggle() {
+        if vpn.isActive {
+            vpn.disconnect()
+        } else if let profile = store.selected {
+            Task { await vpn.connect(profile: profile, settings: store.settings) }
+        }
+    }
+
+    private func poll() async {
+        memory = nil
+        transports = []
+        while vpn.isActive, !Task.isCancelled {
+            if vpn.status == .connected {
+                memory = await vpn.memoryStatus()
+                transports = await vpn.transportStatus()
+            }
+            if captcha == nil, let request = await vpn.pendingCaptcha() { captcha = request }
+            if openConnect == nil, let challenge = await vpn.pendingOpenConnectAuth(), challenge.challenge.id != dismissedOpenConnect {
+                openConnect = challenge
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+    }
+
+    private var importSheets: ImportSheets {
+        ImportSheets(showingImport: $showingImport, importText: $importText, editing: $editing, testingServer: $testingServer,
+                     checkingHashes: $checkingHashes, sharingQR: $sharingQR, choosingWarp: $choosingWarp, buildingGroup: $buildingGroup,
+                     scanning: $scanning, qrPhoto: $qrPhoto, pickingQRPhoto: $pickingQRPhoto, importingFile: $importingFile, sharing: $sharing)
+    }
+}
+
+/// A label with the icon close to its text (the speed figures).
+struct TightLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) { configuration.icon; configuration.title }
+    }
+}
+
+/// One server as RawlineMobile draws it: the flag (or a globe), the bold name without its flag, the protocol, the ping
+/// in its colour, a pin, and the chevron to the editor; the chosen one is tinted.
+struct ServerRow: View {
+    @Environment(\.palette) private var palette
+    let profile: StoredProfile
+    let selected: Bool
+    let latency: Int?
+    let exitInfo: String?
+    let pinned: Bool
+    let testing: Bool
+    let edit: () -> Void
+
+    var body: some View {
+        let split = CountryFlags.split(profile.name)
+        HStack(spacing: 0) {
+            badge(split.flag).frame(width: 30, height: 30).padding(.leading, 12)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(split.rest).font(.geologica(17, .bold)).lineLimit(1)
+                Text(subtitle).font(.geologica(13)).foregroundStyle(palette.muted).lineLimit(1)
+            }
+            .padding(.leading, 12).padding(.vertical, 10)
+            Spacer(minLength: 6)
+            if pinned { Image(systemName: "pin.fill").font(.system(size: 12)).foregroundStyle(palette.muted) }
+            latencyView.frame(minWidth: 44)
+            if !profile.isGroup {
+                Button(action: edit) {
+                    Image(systemName: "chevron.right").font(.system(size: 18)).foregroundStyle(palette.text.opacity(0.8))
+                        .frame(width: 40, height: 44)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Spacer().frame(width: 14)
+            }
+        }
+        .frame(minHeight: 58)
+        .glass(MobilePalette.row + 10, tint: selected ? palette.accent : nil)
+        .contentShape(Rectangle())
+    }
+
+    private var subtitle: String {
+        if let exitInfo, !exitInfo.isEmpty { return exitInfo }
+        if !profile.supported, let note = profile.note { return note }
+        return Self.protocolName(profile.type)
+    }
+
+    @ViewBuilder private var latencyView: some View {
+        if let latency {
+            if latency > 0 {
+                Text("\(latency) ms").font(.geologica(13)).foregroundStyle(Self.color(latency))
+            } else {
+                Text("недоступен").font(.geologica(12)).foregroundStyle(palette.muted)
+            }
+        } else if testing {
+            ProgressView().scaleEffect(0.7)
+        }
+    }
+
+    static func color(_ ms: Int) -> Color {
+        if ms <= 100 { return Color(red: 0x43 / 255, green: 0xA0 / 255, blue: 0x47 / 255) }
+        if ms <= 300 { return Color(red: 0xF9 / 255, green: 0xA8 / 255, blue: 0x25 / 255) }
+        return Color(red: 0xE5 / 255, green: 0x39 / 255, blue: 0x35 / 255)
+    }
+
+    @ViewBuilder private func badge(_ flag: String?) -> some View {
+        if let flag, let code = CountryFlags.code(flag), let image = CountryFlags.image(code) {
+            Image(uiImage: image).resizable().scaledToFill().clipShape(Circle())
+        } else if let flag {
+            Text(flag).font(.system(size: 22))
+        } else {
+            Image(systemName: "globe").font(.system(size: 22, weight: .light)).foregroundStyle(palette.muted)
+        }
+    }
+
+    /// RawlineMobile's displayProtocol names.
+    static func protocolName(_ type: String) -> String {
+        let names = ["vless": "VLESS", "vmess": "VMess", "trojan": "Trojan", "shadowsocks": "Shadowsocks", "ss": "Shadowsocks",
+                     "socks": "Socks", "http": "HTTP", "hysteria": "Hysteria", "hysteria2": "Hysteria2", "tuic": "TUIC",
+                     "wireguard": "WireGuard", "awg": "AmneziaWG", "anytls": "AnyTLS", "ssh": "SSH", "shadowtls": "ShadowTLS",
+                     "naive": "NaïveProxy", "mieru": "Mieru", "snell": "Snell", "juicity": "Juicity", "trusttunnel": "TrustTunnel",
+                     "openvpn": "OpenVPN", "openconnect": "OpenConnect", "masque": "MASQUE", "warp": "WARP", "qwdtt": "qWDTT",
+                     "wdttplus": "WDTT Plus", "mrtt": "MRTT", "csqtt": "CSQTT", "freeturn": "FreeTurn", "olcrtc": "olcRTC",
+                     "sstp": "SSTP", "openflux": "OpenFlux", "dnstt": "DNSTT", "masterdns": "MasterDNS", "slipstream": "SlipStream",
+                     "aivpn": "AIVPN", "chain": "Цепочка", "urltest": "Автовыбор", "fullconfig": "Конфиг sing-box"]
+        return names[type] ?? type.uppercased()
+    }
+}
+
+/// RawlineMobile's MobileSwipeTile: a row that slides to show round glass actions on either side; one open at a time,
+/// closing by itself after three seconds.
+struct SwipeRow<Content: View>: View {
+    struct Action: Identifiable {
+        let id = UUID()
+        let symbol: String
+        let color: Color
+        let run: () -> Void
+    }
+
+    @Environment(\.palette) private var palette
+    let id: UUID
+    @Binding var open: UUID?
+    let leading: [Action]
+    let trailing: [Action]
+    @ViewBuilder let content: () -> Content
+    @State private var offset: CGFloat = 0
+    @GestureState private var drag: CGFloat = 0
+
+    private let button: CGFloat = 62
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 6) {
+                ForEach(leading) { action in actionButton(action) }
+                Spacer()
+                ForEach(trailing) { action in actionButton(action) }
+            }
+            .opacity(offset == 0 && drag == 0 ? 0 : 1)
+            content()
+                .offset(x: offset + drag)
+                .gesture(DragGesture(minimumDistance: 18)
+                    .updating($drag) { value, state, _ in
+                        if abs(value.translation.width) > abs(value.translation.height) { state = value.translation.width }
+                    }
+                    .onEnded { value in
+                        let total = offset + value.translation.width
+                        let left = CGFloat(leading.count) * (button + 6), right = CGFloat(trailing.count) * (button + 6)
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            if total > left / 2 { offset = left; open = id } else if total < -right / 2 { offset = -right; open = id } else { offset = 0 }
+                        }
+                    })
+        }
+        .onChange(of: open) { now in if now != id, offset != 0 { withAnimation { offset = 0 } } }
+        .task(id: offset) {
+            guard offset != 0 else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            withAnimation { offset = 0 }
+        }
+    }
+
+    private func actionButton(_ action: Action) -> some View {
+        Button {
+            withAnimation { offset = 0 }
+            action.run()
+        } label: {
+            Image(systemName: action.symbol).font(.system(size: 22)).foregroundStyle(action.color)
+                .frame(width: button, height: 52).glass(26, tint: action.color)
+        }
+        .buttonStyle(PressScale())
+    }
+}
+
+/// The import, editor and test sheets the home screen opens (moved from the old server list).
+struct ImportSheets: ViewModifier {
+    @EnvironmentObject private var store: ProfileStore
+    @Binding var showingImport: Bool
+    @Binding var importText: String
+    @Binding var editing: EditorTarget?
+    @Binding var testingServer: StoredProfile?
+    @Binding var checkingHashes: StoredProfile?
+    @Binding var sharingQR: StoredProfile?
+    @Binding var choosingWarp: Bool
+    @Binding var buildingGroup: Bool
+    @Binding var scanning: Bool
+    @Binding var qrPhoto: PhotosPickerItem?
+    @Binding var pickingQRPhoto: Bool
+    @Binding var importingFile: Bool
+    @Binding var sharing: ShareTarget?
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Новое устройство WARP", isPresented: $choosingWarp, titleVisibility: .visible) {
+                Button("WireGuard") { Task { await store.addWarp(mode: "wireguard") } }
+                Button("AmneziaWG") { Task { await store.addWarp(mode: "amnezia") } }
+                Button("MASQUE (HTTP/3)") { Task { await store.addWarp(mode: "masque") } }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Регистрирует бесплатное устройство в Cloudflare WARP и добавляет его как сервер. Чтобы пустить трафик через WARP после другого сервера, соберите цепочку «сервер → WARP».")
+            }
+            .sheet(isPresented: $buildingGroup) { GroupBuilderView().mobileThemed() }
+            .sheet(item: $sharing) { target in ShareSheet(url: target.url) }
+            .photosPicker(isPresented: $pickingQRPhoto, selection: $qrPhoto, matching: .images)
+            .onChange(of: qrPhoto) { item in
+                guard let item else { return }
+                qrPhoto = nil
+                Task {
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    let codes = data.map(QRCodes.read) ?? []
+                    if codes.isEmpty { store.message = String(localized: "На фото не найден QR-код") } else { await store.importText(codes.joined(separator: "\n")) }
+                }
+            }
+            .sheet(isPresented: $scanning) { QRScannerView { code in Task { await store.importText(code) } } }
+            .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data, .text, .json, .yaml], allowsMultipleSelection: false) { result in
+                guard case .success(let urls) = result, let url = urls.first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if store.restoreIfBackup(url) { return }
+                if let data = try? Data(contentsOf: url), data.count < 4 << 20 {
+                    let text = String(decoding: data, as: UTF8.self)
+                    Task { await store.importText(text) }
+                } else {
+                    store.message = "Не удалось прочитать файл"
+                }
+            }
+            .sheet(item: $checkingHashes) { HashCheckView(profile: $0).mobileThemed() }
+            .sheet(item: $sharingQR) { ServerQRView(profile: $0).mobileThemed() }
+            .sheet(item: $testingServer) { profile in ServerTestsView(profile: profile).environmentObject(store).mobileThemed() }
+            .sheet(item: $editing) { target in ProfileEditorView(original: target.profile).environmentObject(store).mobileThemed() }
+            .alert("Ссылка или подписка", isPresented: $showingImport) {
+                TextField("vless://… или https://…", text: $importText)
+                Button("Добавить") {
+                    let text = importText
+                    importText = ""
+                    Task { await store.importText(text) }
+                }
+                Button("Отмена", role: .cancel) {}
+            }
+    }
+}

@@ -178,6 +178,9 @@ final class VPNController: ObservableObject {
         manager?.connection.stopVPNTunnel()
     }
 
+    /// When the tunnel came up, for the home screen's timer.
+    var connectedDate: Date? { status == .connected ? manager?.connection.connectedDate : nil }
+
     var isActive: Bool {
         [.connected, .connecting, .reasserting].contains(status)
     }

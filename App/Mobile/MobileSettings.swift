@@ -1,0 +1,338 @@
+import RawlineCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A settings form drawn on the palette: the screen's colour behind it, glass-coloured rows, Geologica.
+struct MobileForm: ViewModifier {
+    @Environment(\.palette) private var palette
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
+            .foregroundStyle(palette.text)
+            .font(.geologica(16))
+    }
+}
+
+extension View {
+    func mobileForm() -> some View { modifier(MobileForm()) }
+    /// A form row on the palette's solid plate.
+    func mobileRow() -> some View { modifier(MobileRowBackground()) }
+}
+
+struct MobileRowBackground: ViewModifier {
+    @Environment(\.palette) private var palette
+    func body(content: Content) -> some View { content.listRowBackground(palette.solid) }
+}
+
+/// RawlineMobile's settings screen: one glass card per section, each with its icon in a well.
+struct MobileSettingsView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        MobileScreen {
+            ScrollView {
+                VStack(spacing: 12) {
+                    link("gearshape", "Общие настройки") { GeneralSettingsView() }
+                    link("cable.connector", "TUN и прокси") { TunSettingsView() }
+                    link("cpu", "Настройки ядра") { CoreSettingsView() }
+                    link("globe", "Настройки DNS") { DNSSettingsView() }
+                    link("arrow.triangle.branch", "Маршрутизация") { MobileRoutingView() }
+                    link("list.bullet.rectangle", "Настройки подписок") { SubscriptionSettingsView() }
+                    link("bubble.left", "Лаборатория аккаунтов") { AccountLabView() }
+                    link("server.rack", "Деплой протоколов") { DeployListView().mobileForm() }
+                    link("sparkle", "Оформление") { AppearanceView() }
+                    link("archivebox", "Резервное копирование") { BackupSettingsView() }
+                    link("doc.text", "Журнал") { LogView() }
+                    link("info.circle", "О программе") { AboutView() }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+        }
+        .navigationTitle("Настройки")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar(.visible, for: .navigationBar)
+        .onChange(of: store.settings) { _ in store.saveSettings() }
+    }
+
+    private func link<Destination: View>(_ symbol: String, _ title: LocalizedStringKey, @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink { destination().environmentObject(store) } label: { MobileMenuRow(symbol: symbol, title: title) }
+            .buttonStyle(PressScale())
+    }
+}
+
+struct GeneralSettingsView: View {
+    @EnvironmentObject private var store: ProfileStore
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Уровень журнала", selection: $store.settings.logLevel) {
+                    ForEach(["error", "warn", "info", "debug", "trace"], id: \.self) { Text($0).tag($0) }
+                }
+            }.mobileRow()
+            Section {
+                Toggle("Статистика туннеля", isOn: $store.settings.stats)
+                NavigationLink("Скорость и соединения") { StatsView() }
+            } footer: {
+                Text("Статистика работает только на этом устройстве (127.0.0.1) под секретным ключом. Изменения применяются при следующем подключении.")
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Общие настройки")
+        .onChange(of: store.settings) { _ in store.saveSettings() }
+    }
+}
+
+struct TunSettingsView: View {
+    @EnvironmentObject private var store: ProfileStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("IPv6", isOn: $store.settings.ipv6)
+                Toggle("Локальная сеть напрямую", isOn: $store.settings.bypassLAN)
+                Toggle("Sniffing", isOn: $store.settings.sniff)
+                Toggle("Строгий маршрут", isOn: $store.settings.strictRoute)
+                Picker("MTU", selection: $store.settings.mtu) {
+                    Text("Авто (4064)").tag(0)
+                    ForEach([1280, 1400, 1500, 4064, 9000], id: \.self) { Text("\($0)").tag($0) }
+                }
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("TUN и прокси")
+        .onChange(of: store.settings) { _ in store.saveSettings() }
+    }
+}
+
+struct CoreSettingsView: View {
+    @EnvironmentObject private var store: ProfileStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Дашборд sing-box", isOn: $store.settings.dashboard).disabled(!Dashboard.bundled)
+                if store.settings.dashboard { NavigationLink("Открыть дашборд") { DashboardView() } }
+            } footer: {
+                Text("Дашборд занимает часть памяти туннеля; изменения применяются при следующем подключении.")
+            }.mobileRow()
+            Section("Версии") {
+                LabeledContent("Ядро", value: RliosCoreVersion())
+                LabeledContent("Go", value: RliosGoVersion())
+                LabeledContent("Нативные транспорты", value: RliosLinkedCarriers().isEmpty ? "—" : RliosLinkedCarriers())
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Настройки ядра")
+        .onChange(of: store.settings) { _ in store.saveSettings() }
+    }
+}
+
+struct DNSSettingsView: View {
+    @EnvironmentObject private var store: ProfileStore
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Удалённый DNS", text: $store.settings.remoteDNS).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Прямой DNS", text: $store.settings.directDNS).textInputAutocapitalization(.never).autocorrectionDisabled()
+            } footer: {
+                Text("Удалённый DNS идёт через сервер, прямой — мимо него (local — DNS системы).")
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Настройки DNS")
+        .onChange(of: store.settings) { _ in store.saveSettings() }
+    }
+}
+
+/// The routing screen (MobileRoutingFragment): Russia direct, own domains and rule-sets.
+struct MobileRoutingView: View {
+    @EnvironmentObject private var store: ProfileStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Российские сайты напрямую", isOn: $store.settings.directRU)
+                NavigationLink { RuleSetsView().mobileForm() } label: {
+                    LabeledContent("Списки правил", value: "\(store.settings.ruleSets.count)")
+                }
+            } footer: {
+                Text("Домены .ru/.su/.рф и российские IP идут мимо прокси. Списки правил (sing-box .srs/.json по https) скачиваются напрямую раз в неделю; большие списки занимают память туннеля.")
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Маршрутизация")
+        .toolbar(.visible, for: .navigationBar)
+        .onChange(of: store.settings) { _ in store.saveSettings() }
+    }
+}
+
+struct SubscriptionSettingsView: View {
+    @EnvironmentObject private var store: ProfileStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Отправлять HWID устройства", isOn: $store.settings.subscriptionHWID)
+            } footer: {
+                Text("Некоторые провайдеры ограничивают число устройств и требуют заголовки x-hwid, x-device-os, x-ver-os, x-device-model. HWID — идентификатор приложения на этом iPhone.")
+            }.mobileRow()
+            Section { NavigationLink("Подписки и группы") { MobileSubscriptionsView() } }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Настройки подписок")
+        .onChange(of: store.settings) { _ in store.saveSettings() }
+    }
+}
+
+/// RawlineMobile's account lab: the VK and MAX accounts relay profiles take TURN from.
+struct AccountLabView: View {
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        MobileScreen {
+            ScrollView {
+                VStack(spacing: 12) {
+                    NavigationLink { VKAccountsView().mobileForm() } label: {
+                        MobileMenuRow(symbol: "person.crop.circle", title: "Аккаунты VK",
+                                      subtitle: VKAccountStore.linked.isEmpty ? String(localized: "не привязаны") : String(localized: "привязано: \(VKAccountStore.linked.count)"))
+                    }
+                    NavigationLink { MAXAccountView().mobileForm() } label: {
+                        MobileMenuRow(symbol: "person.2.circle", title: "Аккаунты MAX",
+                                      subtitle: MAXAccountStore.shared.linkedSlots.isEmpty ? String(localized: "не привязаны") : String(localized: "привязано: \(MAXAccountStore.shared.linkedSlots.count)"))
+                    }
+                }
+                .buttonStyle(PressScale())
+                .padding(16)
+            }
+        }
+        .navigationTitle("Лаборатория аккаунтов")
+    }
+}
+
+struct AppearanceView: View {
+    @AppStorage("uiStyle") private var style = MobileStyle.neutral.rawValue
+    @AppStorage("nightMode") private var night = MobileNight.system.rawValue
+
+    var body: some View {
+        Form {
+            Section("Стиль") {
+                Picker("Стиль", selection: $style) {
+                    ForEach(MobileStyle.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }.mobileRow()
+            Section("Тема") {
+                Picker("Тема", selection: $night) {
+                    ForEach(MobileNight.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Оформление")
+    }
+}
+
+struct BackupSettingsView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @State private var sharing: ShareTarget?
+    @State private var importing = false
+
+    var body: some View {
+        Form {
+            Section {
+                Button { sharing = store.exportBackup().map(ShareTarget.init) } label: { Label("Сохранить резервную копию", systemImage: "square.and.arrow.up") }
+                Button { sharing = store.exportRwlBackup().map(ShareTarget.init) } label: {
+                    Label("Копия для Android и компьютера (.rwlbackup)", systemImage: "square.and.arrow.up.on.square")
+                }
+                Button { importing = true } label: { Label("Восстановить (.json, .rwlbackup)", systemImage: "clock.arrow.circlepath") }
+            }.mobileRow()
+            Section { NavigationLink("WebDAV") { WebDAVView().mobileForm() } }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Резервное копирование")
+        .sheet(item: $sharing) { ShareSheet(url: $0.url) }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .json], allowsMultipleSelection: false) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if !store.restoreIfBackup(url) { store.message = String(localized: "Это не резервная копия Rawline") }
+        }
+    }
+}
+
+struct AboutView: View {
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Приложение", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                LabeledContent("Ядро", value: RliosCoreVersion())
+                LabeledContent("Go", value: RliosGoVersion())
+            }.mobileRow()
+            Section {
+                Link("Исходный код", destination: URL(string: "https://github.com/ttrroyy/RawlineIOS")!)
+            } footer: {
+                Text("Rawline для iOS — порт RawlineMobile. GPL-3.0.")
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("О программе")
+    }
+}
+
+/// The subscriptions and groups (RawlineMobile's group screen): each one a glass card.
+struct MobileSubscriptionsView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @Environment(\.palette) private var palette
+    @State private var adding = false
+    @State private var url = ""
+
+    var body: some View {
+        MobileScreen {
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(store.db.subscriptions) { sub in
+                        NavigationLink { SubscriptionView(sub: sub).mobileForm() } label: {
+                            MobileMenuRow(symbol: "list.bullet.rectangle", title: "\(sub.name)", subtitle: subtitle(sub))
+                        }
+                        .buttonStyle(PressScale())
+                        .contextMenu {
+                            Button { Task { await store.update(sub) } } label: { Label("Обновить", systemImage: "arrow.triangle.2.circlepath") }
+                            Button(role: .destructive) { store.removeSubscription(sub) } label: { Label("Удалить", systemImage: "trash") }
+                        }
+                    }
+                    Button { adding = true } label: {
+                        Text("Добавить подписку").font(.geologica(16, .bold)).foregroundStyle(palette.text)
+                            .frame(maxWidth: .infinity).frame(height: 56).glass(MobilePalette.card)
+                    }
+                    .buttonStyle(PressScale())
+                }
+                .padding(16)
+            }
+            .refreshable { await store.updateAll() }
+        }
+        .navigationTitle("Подписки")
+        .toolbar(.visible, for: .navigationBar)
+        .alert("Ссылка на подписку", isPresented: $adding) {
+            TextField("https://…", text: $url).textInputAutocapitalization(.never)
+            Button("Добавить") { let u = url; url = ""; Task { await store.importText(u) } }
+            Button("Отмена", role: .cancel) {}
+        }
+    }
+
+    private func subtitle(_ sub: Subscription) -> String {
+        if let error = sub.lastError { return error }
+        let count = store.db.profiles.filter { $0.group == sub.id.uuidString }.count
+        var parts = [String(localized: "Серверов: \(count)")]
+        if let updated = sub.updated { parts.append(updated.formatted(date: .numeric, time: .shortened)) }
+        return parts.joined(separator: " · ")
+    }
+}

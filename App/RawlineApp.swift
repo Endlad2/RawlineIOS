@@ -16,16 +16,9 @@ struct RawlineApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                HomeView()
-                    .tabItem { Label("Главная", systemImage: "power.circle") }
-                ProfilesView()
-                    .tabItem { Label("Серверы", systemImage: "list.bullet") }
-                SettingsView()
-                    .tabItem { Label("Настройки", systemImage: "gearshape") }
-                LogView()
-                    .tabItem { Label("Журнал", systemImage: "doc.plaintext") }
-            }
+            // One home screen as on Android (MobileHomeFragment): settings, routing and the rest open from it.
+            MobileHomeView()
+                .mobileThemed()
             .environmentObject(store)
             .task {
                 // The tunnel tells about a captcha it waits for with a local notification.

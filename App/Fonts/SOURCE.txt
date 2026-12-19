@@ -1,0 +1,2 @@
+Geologica (Cyreal), SIL Open Font License 1.1 — the same files as RawlineMobile res/font,
+renamed per weight (Geologica-Regular/Medium/Bold) so iOS can register all three.
