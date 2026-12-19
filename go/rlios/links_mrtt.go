@@ -16,8 +16,8 @@ import (
 
 // MRTT links (RawlineMobile's Mrtt.kt, after the MRTT app's LegacyMrttLink): mrtt://<AES-GCM of
 // "connect?v=2|3&host=&peer=&password=&...">. On iOS a profile runs on the server owner's account
-// (the link's server binding over HTTPS); the client's own VK/MAX account needs the account lab, and
-// a binding reached over MDTT (TURN over DNS) needs the MDTT client, neither of which iOS has yet.
+// (the link's server binding over HTTPS, or over MDTT — TURN over DNS — whose client runs in process too)
+// or on the bound VK account; a MAX account needs MAX sign-in, which iOS does not have yet.
 
 const mrttMaxWorkers, mrttDefaultWorkers, mrttBindingPort = 100, 9, 56002
 
@@ -232,23 +232,18 @@ func parseMrtt(link string) (Profile, error) {
 		"native_srtp": "auto", "custom_turn_ips": "", "diag_key": value("dk"), "network_dns": publicResolvers, "workers": workers}
 	p := Profile{Name: name, Type: "mrtt", Carrier: cfg, Native: true}
 	switch {
-	case (!useServer || grant == nil || str(grant["dns"]) != "") && provider == "max":
+	case (!useServer || grant == nil) && provider == "max":
 		p.needsAccount = true
 		p.Note = "MRTT on a MAX account needs MAX sign-in: not yet on iOS"
 	case !useServer || grant == nil:
 		p.Account = "vk"
 		p.Note = "runs on the bound VK account"
-	case str(grant["dns"]) != "":
-		// The server's account over MDTT (TURN over DNS) needs the MDTT client, which iOS does not run
-		// yet: the bound VK account stands in.
-		p.Account = "vk"
-		p.Note = "the server binding goes over MDTT (not on iOS yet): runs on the bound VK account"
 	default:
 		if v, ok := grant["workers"]; ok {
 			cfg["workers"] = min(workers, max(1, int(num(v))))
 		}
 		cfg["binding"] = map[string]any{"provider": grant["provider"], "url": grant["url"], "grant": grant["grant"],
-			"pin": grant["pin"], "dns": "", "dk": ""}
+			"pin": grant["pin"], "dns": str(grant["dns"]), "dk": str(grant["dk"])}
 	}
 	return p, nil
 }
