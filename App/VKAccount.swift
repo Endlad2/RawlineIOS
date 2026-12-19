@@ -3,12 +3,57 @@ import Security
 import SwiftUI
 import WebKit
 
-/// The bound VK account (RawlineMobile's account lab, first slot): the VK web session lives in the app's
-/// own web data store, the calls token and this install's device id in the Keychain. MRTT and FreeTurn
-/// profiles that run on an account get a fresh token when the app connects.
+/// A bound VK account in one of the account lab's nine slots (RawlineMobile's AccountLab): the VK web
+/// session lives in the slot's web data store, the calls token and this install's device id in the
+/// Keychain. MRTT and FreeTurn profiles that run on an account get a fresh token when the app connects.
 @MainActor
 final class VKAccountStore: ObservableObject {
-    static let shared = VKAccountStore()
+    static let slots = 9
+    static let shared = VKAccountStore(slot: 1)
+    private static var stores: [Int: VKAccountStore] = [1: shared]
+
+    static func slot(_ n: Int) -> VKAccountStore {
+        if let store = stores[n] { return store }
+        let store = VKAccountStore(slot: n)
+        stores[n] = store
+        return store
+    }
+
+    /// Slots past the first need a web data store of their own (iOS 17), so two VK sessions stay apart.
+    static var available: [Int] {
+        if #available(iOS 17.0, *) { return Array(1...slots) }
+        return [1]
+    }
+
+    static var linked: [VKAccountStore] { available.map(slot).filter { $0.session != nil } }
+
+    let slot: Int
+    private let account: String
+
+    init(slot: Int) {
+        self.slot = slot
+        account = slot == 1 ? "vk-account" : "vk-account-\(slot)"
+        session = Self.read(account)
+    }
+
+    var title: String {
+        guard let session else { return "Слот \(slot)" }
+        return session.user.isEmpty ? "VK, слот \(slot)" : "VK ID \(session.user)"
+    }
+
+    /// The slot's web data store: the default one for the first slot, a persistent one of its own for the rest.
+    var dataStore: WKWebsiteDataStore {
+        if slot > 1, #available(iOS 17.0, *) {
+            let key = "vk-store-\(slot)"
+            let id = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? {
+                let id = UUID()
+                UserDefaults.standard.set(id.uuidString, forKey: key)
+                return id
+            }()
+            return WKWebsiteDataStore(forIdentifier: id)
+        }
+        return .default()
+    }
 
     struct Session: Codable {
         var token: String
@@ -17,7 +62,7 @@ final class VKAccountStore: ObservableObject {
         var deviceID: String
     }
 
-    @Published private(set) var session: Session? = VKAccountStore.read()
+    @Published private(set) var session: Session?
 
     /// VkRelayAccount.authorizeUrl: the OAuth window of VK's own client, token in the redirect fragment.
     nonisolated static func authorizeURL(state: String) -> URL {
@@ -42,14 +87,14 @@ final class VKAccountStore: ObservableObject {
         let lifetime = expiresIn > 0 ? TimeInterval(expiresIn) : 86400
         let device = session?.deviceID ?? UUID().uuidString.lowercased()
         let next = Session(token: token, expires: Date().addingTimeInterval(lifetime), user: user, deviceID: device)
-        Self.write(next)
+        Self.write(next, account)
         session = next
     }
 
     func unlink() async {
-        Self.write(nil)
+        Self.write(nil, account)
         session = nil
-        let store = WKWebsiteDataStore.default()
+        let store = dataStore
         let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
                                for: records.filter { $0.displayName.contains("vk") })
@@ -61,7 +106,7 @@ final class VKAccountStore: ObservableObject {
         guard var current = session else { throw VKError("Привяжите аккаунт VK: Настройки → Аккаунт VK") }
         if current.expires < Date().addingTimeInterval(600) {
             guard let refreshed = await refresh() else {
-                throw VKError("Вход VK устарел: откройте Настройки → Аккаунт VK и войдите снова")
+                throw VKError("Вход VK устарел: откройте Настройки → Аккаунты VK и войдите снова")
             }
             bind(token: refreshed.token, expiresIn: refreshed.expiresIn, user: refreshed.user.isEmpty ? current.user : refreshed.user)
             current = session!
@@ -70,7 +115,7 @@ final class VKAccountStore: ObservableObject {
     }
 
     private func refresh() async -> (token: String, expiresIn: Int, user: String)? {
-        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        let cookies = await dataStore.httpCookieStore.allCookies()
         let config = URLSessionConfiguration.ephemeral
         cookies.filter { $0.domain.contains("vk.") }.forEach { config.httpCookieStorage?.setCookie($0) }
         let state = UUID().uuidString
@@ -100,9 +145,7 @@ final class VKAccountStore: ObservableObject {
         return nil
     }
 
-    private static let account = "vk-account"
-
-    private static func read() -> Session? {
+    private static func read(_ account: String) -> Session? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account,
                                     kSecReturnData as String: true]
         var item: CFTypeRef?
@@ -110,7 +153,7 @@ final class VKAccountStore: ObservableObject {
         return try? JSONDecoder().decode(Session.self, from: data)
     }
 
-    private static func write(_ session: Session?) {
+    private static func write(_ session: Session?, _ account: String) {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account]
         SecItemDelete(query as CFDictionary)
         guard let session, let data = try? JSONEncoder().encode(session) else { return }
@@ -154,11 +197,11 @@ private final class RedirectCatcher: NSObject, URLSessionTaskDelegate {
 /// redirect carries the calls token (MRTT's VkOwnerDialog, RawlineMobile's VkRelayActivity).
 struct VKLoginView: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject var account = VKAccountStore.shared
+    @ObservedObject var account: VKAccountStore
 
     var body: some View {
         NavigationStack {
-            VKLoginWebView { token, expiresIn, user in
+            VKLoginWebView(store: account.dataStore) { token, expiresIn, user in
                 account.bind(token: token, expiresIn: expiresIn, user: user)
                 dismiss()
             }
@@ -173,13 +216,14 @@ struct VKLoginView: View {
 }
 
 private struct VKLoginWebView: UIViewRepresentable {
+    let store: WKWebsiteDataStore
     let done: (String, Int, String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(done: done) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        config.websiteDataStore = store
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         var request = URLRequest(url: URL(string: "https://m.vk.ru/login")!)
@@ -225,7 +269,7 @@ private struct VKLoginWebView: UIViewRepresentable {
 
 /// Settings → Аккаунт VK.
 struct VKAccountView: View {
-    @ObservedObject var account = VKAccountStore.shared
+    @ObservedObject var account: VKAccountStore
     @State private var signingIn = false
 
     var body: some View {
@@ -247,7 +291,64 @@ struct VKAccountView: View {
                 }
             }
         }
-        .navigationTitle("Аккаунт VK")
-        .sheet(isPresented: $signingIn) { VKLoginView() }
+        .navigationTitle(account.title)
+        .sheet(isPresented: $signingIn) { VKLoginView(account: account) }
+    }
+}
+
+/// Settings → Аккаунты VK: the account lab's slots.
+struct VKAccountsView: View {
+    @State private var refresh = 0
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(VKAccountStore.available, id: \.self) { n in
+                    let store = VKAccountStore.slot(n)
+                    if store.session != nil || n == VKAccountStore.available.first(where: { VKAccountStore.slot($0).session == nil }) {
+                        NavigationLink {
+                            VKAccountView(account: store)
+                        } label: {
+                            LabeledContent(store.session == nil ? "Добавить аккаунт" : store.title,
+                                           value: store.session == nil ? "" : "привязан")
+                        }
+                    }
+                }
+            } footer: {
+                Text("До девяти аккаунтов VK, как в лаборатории аккаунтов Rawline. Профиль работает на первом привязанном, если в его меню не выбран другой.")
+            }
+        }
+        .navigationTitle("Аккаунты VK")
+        .onAppear { refresh += 1 }
+        .id(refresh)
+    }
+}
+
+/// The account a profile runs on: a slot chosen in the profile's menu, else the first bound one (AccountLab).
+enum VKAccountChoice {
+    private static let key = "vk-account-choice"
+
+    static func slot(for profile: StoredProfile) -> Int? {
+        (UserDefaults.standard.dictionary(forKey: key)?[choiceKey(profile)] as? Int)
+    }
+
+    static func set(_ slot: Int?, for profile: StoredProfile) {
+        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        all[choiceKey(profile)] = slot
+        UserDefaults.standard.set(all, forKey: key)
+    }
+
+    /// By link, so a subscription update keeps the choice.
+    private static func choiceKey(_ profile: StoredProfile) -> String { profile.link ?? profile.id.uuidString }
+
+    @MainActor
+    static func account(for profile: StoredProfile) async throws -> [String: String] {
+        if let n = slot(for: profile) {
+            let store = VKAccountStore.slot(n)
+            guard store.session != nil else { throw VKError("Аккаунт VK профиля отвязан: выберите другой в меню профиля") }
+            return try await store.freshAccount()
+        }
+        guard let first = VKAccountStore.linked.first else { throw VKError("Привяжите аккаунт VK: Настройки → Аккаунты VK") }
+        return try await first.freshAccount()
     }
 }

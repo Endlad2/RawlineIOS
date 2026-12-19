@@ -130,6 +130,14 @@ struct ProfilesView: View {
                             if let link = profile.link {
                                 Button { UIPasteboard.general.string = link } label: { Label("Копировать ссылку", systemImage: "doc.on.doc") }
                             }
+                            if profile.json.contains("\"account\":\"vk\"") && VKAccountStore.linked.count > 1 {
+                                Menu {
+                                    Button("Первый привязанный") { VKAccountChoice.set(nil, for: profile) }
+                                    ForEach(VKAccountStore.linked, id: \.slot) { store in
+                                        Button(store.title) { VKAccountChoice.set(store.slot, for: profile) }
+                                    }
+                                } label: { Label("Аккаунт VK", systemImage: "person.crop.circle") }
+                            }
                         }
                     }
                     .onDelete { store.delete(at: $0, in: list) }
@@ -270,9 +278,9 @@ struct SettingsView: View {
                 }
                 Section("Аккаунты") {
                     NavigationLink {
-                        VKAccountView()
+                        VKAccountsView()
                     } label: {
-                        LabeledContent("Аккаунт VK", value: VKAccountStore.shared.session == nil ? "не привязан" : "привязан")
+                        LabeledContent("Аккаунты VK", value: VKAccountStore.linked.isEmpty ? "не привязаны" : "\(VKAccountStore.linked.count)")
                     }
                 }
                 Section("Резервные копии") {

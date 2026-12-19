@@ -81,6 +81,16 @@
         }
       }
     },
+    "vless://… или https://…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vless://… or https://…"
+          }
+        }
+      }
+    },
     "Авто (4064)": {
       "localizations": {
         "en": {
@@ -111,12 +121,32 @@
         }
       }
     },
+    "Аккаунт VK профиля отвязан: выберите другой в меню профиля": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The profile's VK account is unlinked: pick another in the profile's menu"
+          }
+        }
+      }
+    },
     "Аккаунты": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Accounts"
+          }
+        }
+      }
+    },
+    "Аккаунты VK": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VK accounts"
           }
         }
       }
@@ -241,12 +271,12 @@
         }
       }
     },
-    "Вход VK устарел: откройте Настройки → Аккаунт VK и войдите снова": {
+    "Вход VK устарел: откройте Настройки → Аккаунты VK и войдите снова": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "VK sign-in expired: open Settings → VK account and sign in again"
+            "value": "VK sign-in expired: open Settings → VK accounts and sign in again"
           }
         }
       }
@@ -291,12 +321,32 @@
         }
       }
     },
+    "До девяти аккаунтов VK, как в лаборатории аккаунтов Rawline. Профиль работает на первом привязанном, если в его меню не выбран другой.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to nine VK accounts, as in Rawline's account lab. A profile runs on the first linked one unless its menu picks another."
+          }
+        }
+      }
+    },
     "Добавить": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Add"
+          }
+        }
+      }
+    },
+    "Добавить аккаунт": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add account"
           }
         }
       }
@@ -741,6 +791,16 @@
         }
       }
     },
+    "Первый привязанный": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First linked"
+          }
+        }
+      }
+    },
     "Переключить Rawline": {
       "localizations": {
         "en": {
@@ -877,6 +937,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Link a VK account: Settings → VK account"
+          }
+        }
+      }
+    },
+    "Привяжите аккаунт VK: Настройки → Аккаунты VK": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link a VK account: Settings → VK accounts"
           }
         }
       }
@@ -1222,6 +1292,16 @@
       }
     },
     "не привязан": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "not linked"
+          }
+        }
+      }
+    },
+    "не привязаны": {
       "localizations": {
         "en": {
           "stringUnit": {

@@ -107,7 +107,7 @@ func bindAccount(spec *CarrierSpec, vk *VKAccount) error {
 		return fmt.Errorf("%s: account %q is not supported", spec.Kind, spec.Account)
 	}
 	if vk == nil || vk.Token == "" || vk.DeviceID == "" || strings.ContainsAny(vk.Token+vk.DeviceID, " \t\r\n|") {
-		return fmt.Errorf("%s: привяжите аккаунт VK (Настройки → Аккаунт VK)", spec.Kind)
+		return fmt.Errorf("%s: привяжите аккаунт VK (Настройки → Аккаунты VK)", spec.Kind)
 	}
 	switch spec.Kind {
 	case "freeturn":
