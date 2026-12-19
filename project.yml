@@ -6,6 +6,7 @@ options:
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
+  developmentLanguage: ru
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -13,6 +14,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_BITCODE: NO
+    SWIFT_EMIT_LOC_STRINGS: YES
     DEAD_CODE_STRIPPING: YES
     # Set your team to sign locally; CI builds unsigned.
     DEVELOPMENT_TEAM: ""
