@@ -52,7 +52,9 @@ func TestWdttLegacyLinks(t *testing.T) {
 	if p, err := ParseLink("wdtt://" + b); err != nil || p.Name != "Panel" || p.Carrier["peer"] != "203.0.113.8:56010" {
 		t.Fatalf("panel %v %+v", err, p)
 	}
-	if p, err := ParseLink("wdtt://connect?v=1&host=h.example&dtls=56000&wg=56001&local=9000&password=x&hashes=a"); err != nil || p.Supported {
+	RegisterCarrier("wdttplus", func() Carrier { return fakeCarrier{} })
+	p, err = ParseLink("wdtt://connect?v=1&host=h.example&dtls=56000&wg=56001&local=9000&password=x&hashes=a,b&name=T&max_workers=27")
+	if err != nil || !p.Supported || p.Name != "T" || p.Carrier["workers"] != 27 || len(p.Carrier["hashes"].([]any)) != 2 {
 		t.Fatalf("tarvis %v %+v", err, p)
 	}
 }

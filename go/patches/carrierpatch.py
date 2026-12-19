@@ -28,7 +28,7 @@ def drop_unused_imports(s: str) -> str:
             name = im.group(1) or im.group(2).rsplit("/", 1)[-1]
             if re.match(r"v\d+$", name):
                 name = im.group(2).rsplit("/", 2)[-2]
-            name = re.sub(r"^go-", "", name).replace("-", "").replace(".", "")
+            name = re.sub(r"-go$", "", re.sub(r"^go-", "", name)).replace("-", "").replace(".", "")
             if not re.search(r"\b" + re.escape(name) + r"\.", body):
                 continue
         lines.append(line)
@@ -85,7 +85,8 @@ def copy_tree(src: Path, dst: Path, pkg: str, renames: dict, keep=lambda rel: Tr
                 (dst / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, dst / rel)
             continue
-        if path.name.endswith("_test.go"):
+        # Tests, and Windows-only files (RawlineCore links transports for iOS, and CI checks them on Linux).
+        if path.name.endswith("_test.go") or path.name.endswith("_windows.go"):
             continue
         s = path.read_text(encoding="utf-8")
         for old, new in renames.items():

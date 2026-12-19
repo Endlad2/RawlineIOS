@@ -23,6 +23,7 @@ import (
 	"RawlineCore/carriers/qwdtt"
 	soar "RawlineCore/carriers/soar/cmd/rawline-soar"
 	"RawlineCore/carriers/sstp"
+	"RawlineCore/carriers/wdttplus"
 )
 
 func run(entry func([]string, io.Reader, io.Writer) error, flag string, cfg map[string]any) error {
@@ -118,6 +119,13 @@ func main() {
 		fail = true
 	} else {
 		fmt.Printf("ok   mrtt: %v\n", err)
+	}
+	// WDTT Plus: a bad flag value must come back as an error, not end the process.
+	if err := run(wdttplus.Run, "-n", map[string]any{}); err == nil {
+		fmt.Println("FAIL wdttplus: accepted a bad flag")
+		fail = true
+	} else {
+		fmt.Printf("ok   wdttplus: %v\n", err)
 	}
 	if fail {
 		os.Exit(1)

@@ -3,3 +3,4 @@ scripts/patch_mobile_{obfs,socks,xray_socks,trusttunnel,warp}.py, core-patches/ 
 and carriers/ without aivpn (Rust) and qwdtt (taken from Rawline qwdtt/ at the core pin).
 The same core patches the Android RawlineCore.aar build applies (.github/actions/rawline-core).
 Refresh with the same paths when RawlineMobile changes them.
+wdttplus/: scripts/prepare_mobile_carrier_socks.py and core-patches/carrier-socks/wdttplus/netstack_tuning.go at the same commit.

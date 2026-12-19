@@ -79,6 +79,7 @@ openfluxkey https://github.com/wlruscfd/openflux-server.git fc5647767c9daba6571e
 cottendns https://github.com/TaJirax/cottenDNS.git ac8e86ed83a5006ab320468daaebe759d9574da6
 soar https://github.com/getlantern/soar.git 2a113bf20907a305c6bfb4b0f49141a88a10b5ce
 mrtt https://github.com/ttrroyy/MRTT.git 29b236efc7180387ea4e12c1c639ccf8fd5a7528 go_client
+wdttplus https://github.com/Ivan4537/WDTT-Plus.git d5b1048bf8adceb173bd6bbd6f4b042714a55055 go_client
 EOF_UPSTREAM
 # go.sum for every transport program, for iOS and for the Linux checks in CI.
 for os in ios linux; do

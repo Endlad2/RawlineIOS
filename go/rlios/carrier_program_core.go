@@ -22,6 +22,9 @@ type programCarrier struct {
 	run    func(args []string, stdin io.Reader, stdout io.Writer) error
 	args   func(configPath string) []string
 	adjust func(cfg map[string]any)
+	// launch, when set, turns the config into flags and a first stdin line instead of a config file
+	// (WDTT Plus: flags plus START_CONFIG|<base64url JSON>, as RawlineMobile's CarrierProcess starts it).
+	launch func(cfg map[string]any) (args []string, first string, err error)
 
 	access   sync.Mutex
 	control  *io.PipeWriter
@@ -32,6 +35,10 @@ type programCarrier struct {
 
 func registerProgram(kind string, run func([]string, io.Reader, io.Writer) error, args func(string) []string, adjust func(map[string]any)) {
 	RegisterCarrier(kind, func() Carrier { return &programCarrier{kind: kind, run: run, args: args, adjust: adjust} })
+}
+
+func registerLaunch(kind string, run func([]string, io.Reader, io.Writer) error, launch func(map[string]any) ([]string, string, error)) {
+	RegisterCarrier(kind, func() Carrier { return &programCarrier{kind: kind, run: run, launch: launch} })
 }
 
 func configFlag(flag string) func(string) []string {
@@ -57,6 +64,14 @@ func (c *programCarrier) Start(ctx context.Context, spec CarrierSpec, log func(s
 	if c.adjust != nil {
 		c.adjust(cfg)
 	}
+	var launchArgs []string
+	var first string
+	if c.launch != nil {
+		var err error
+		if launchArgs, first, err = c.launch(cfg); err != nil {
+			return err
+		}
+	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return err
@@ -79,8 +94,14 @@ func (c *programCarrier) Start(ctx context.Context, spec CarrierSpec, log func(s
 	c.access.Lock()
 	c.control, c.finished, c.file = stdinW, finished, f.Name()
 	c.access.Unlock()
+	args := launchArgs
+	if c.launch == nil {
+		args = c.args(f.Name())
+	} else {
+		go func() { _, _ = io.WriteString(stdinW, first+"\n") }()
+	}
 	go func() {
-		err := c.run(c.args(f.Name()), stdinR, stdoutW)
+		err := c.run(args, stdinR, stdoutW)
 		_ = stdoutW.Close()
 		c.access.Lock()
 		c.result = err

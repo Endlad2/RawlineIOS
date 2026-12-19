@@ -260,12 +260,7 @@ func parseMrtt(link string) (Profile, error) {
 func parseWdtt(link string) (Profile, error) {
 	text := strings.TrimSpace(link)
 	if strings.HasPrefix(strings.ToLower(text), "wdtt://connect?") {
-		u, err := url.Parse(text)
-		if err != nil || u.Query().Get("v") != "1" || u.Query().Get("host") == "" {
-			return Profile{}, errors.New("bad WDTT Plus link")
-		}
-		return Profile{Name: firstNonEmpty(u.Query().Get("name"), u.Fragment, "WDTT Plus "+u.Query().Get("host")), Type: "wdttplus",
-			Native: true, needsAccount: true, Note: "WDTT Plus (TARVIS) needs its own client: not yet on iOS"}, nil
+		return parseTarvis(text)
 	}
 	value, name := text[len("wdtt://"):], ""
 	if i := strings.IndexByte(value, '#'); i >= 0 {
@@ -329,4 +324,48 @@ func fmt0(v any) string {
 		return strconv.FormatFloat(t, 'f', -1, 64)
 	}
 	return ""
+}
+
+// parseTarvis reads WDTT Plus's own link, wdtt://connect?v=1&host&dtls&wg&local&password&hashes[&name]
+// [&max_workers] (its TransferCodec), as WdttPlus.readTarvisLink does.
+func parseTarvis(link string) (Profile, error) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return Profile{}, errors.New("bad WDTT Plus link")
+	}
+	q := u.Query()
+	host := q.Get("host")
+	dtls, err1 := strconv.Atoi(q.Get("dtls"))
+	wg, err2 := strconv.Atoi(q.Get("wg"))
+	local, err3 := strconv.Atoi(q.Get("local"))
+	if q.Get("v") != "1" || strings.TrimSpace(host) == "" || err1 != nil || err2 != nil || err3 != nil || dtls < 1 || dtls > 65535 {
+		return Profile{}, errors.New("bad WDTT Plus link")
+	}
+	password := q.Get("password")
+	if password == "" || strings.ContainsAny(password, "\r\n") {
+		return Profile{}, errors.New("WDTT Plus link has no password")
+	}
+	var hashes []any
+	for _, h := range strings.FieldsFunc(q.Get("hashes"), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
+		if h = stripVKHash(h); h != "" && len(hashes) < 4 {
+			hashes = append(hashes, h)
+		}
+	}
+	workers, limit := 18, 108
+	if v := q.Get("max_workers"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 9 || n > 108 || n%9 != 0 {
+			return Profile{}, errors.New("bad WDTT Plus max_workers")
+		}
+		workers, limit = n, n
+	}
+	cfg := map[string]any{"peer": net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(dtls)), "wg_port": wg, "local_port": local,
+		"password": password, "hashes": hashes, "device_id": newDeviceID(), "workers": min(workers, limit),
+		"fingerprint": "firefox", "client_ids": "6287487,8202606", "turn_sni": "ya.ru", "vkcalls_preflight": true, "captcha_mode": "auto"}
+	p := Profile{Name: firstNonEmpty(q.Get("name"), u.Fragment, "WDTT Plus "+host), Type: "wdttplus", Carrier: cfg, Native: true}
+	if len(hashes) == 0 {
+		p.needsAccount = true
+		p.Note = "WDTT Plus without VK hashes takes TURN from a bound account through a helper: not yet on iOS"
+	}
+	return p, nil
 }
