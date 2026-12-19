@@ -29,6 +29,12 @@ targets:
     sources:
       - App
       - Shared
+      # The sing-box dashboard CI fetches (gh-pages of SagerNet/sing-box-dashboard), a folder reference so its
+      # paths stay as they are; absent in local checkouts.
+      - path: Resources/sb-dashboard
+        type: folder
+        buildPhase: resources
+        optional: true
     dependencies:
       - target: RawlineTunnel
       - target: RawlineWidget

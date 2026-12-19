@@ -1,5 +1,7 @@
 import RawlineCore
 import SwiftUI
+import CoreImage
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -81,9 +83,12 @@ struct ProfilesView: View {
     @State private var showingImport = false
     @State private var importText = ""
     @State private var editing: EditorTarget?
+    @State private var testingServer: StoredProfile?
     @State private var choosingWarp = false
     @State private var buildingGroup = false
     @State private var scanning = false
+    @State private var qrPhoto: PhotosPickerItem?
+    @State private var pickingQRPhoto = false
     @State private var importingFile = false
     @State private var sharing: ShareTarget?
 
@@ -127,6 +132,8 @@ struct ProfilesView: View {
                                 .disabled(profile.isGroup)
                             Button { store.ipTest(profile) } label: { Label("Узнать IP и страну", systemImage: "globe") }
                                 .disabled(!profile.supported)
+                            Button { testingServer = profile } label: { Label("Скорость и сервисы", systemImage: "speedometer") }
+                                .disabled(!profile.supported)
                             if let link = profile.link {
                                 Button { UIPasteboard.general.string = link } label: { Label("Копировать ссылку", systemImage: "doc.on.doc") }
                             }
@@ -160,6 +167,7 @@ struct ProfilesView: View {
                             if let text = UIPasteboard.general.string { Task { await store.importText(text) } }
                         } label: { Label("Из буфера обмена", systemImage: "doc.on.clipboard") }
                         Button { scanning = true } label: { Label("Сканировать QR", systemImage: "qrcode.viewfinder") }
+                        Button { pickingQRPhoto = true } label: { Label("QR с фото", systemImage: "photo") }
                         Button { importingFile = true } label: { Label("Из файла (.ovpn, .yaml, .json, .txt)", systemImage: "doc") }
                         Button { showingImport = true } label: { Label("Ввести ссылку или подписку", systemImage: "link") }
                         Button { editing = EditorTarget(profile: nil) } label: { Label("Вручную (JSON)", systemImage: "curlybraces") }
@@ -169,6 +177,7 @@ struct ProfilesView: View {
                             .disabled(store.db.profiles.isEmpty)
                         Divider()
                         Button { sharing = store.exportBackup().map(ShareTarget.init) } label: { Label("Сохранить резервную копию", systemImage: "square.and.arrow.up") }
+                        Button { sharing = store.exportRwlBackup().map(ShareTarget.init) } label: { Label("Резервная копия для Android и компьютера (.rwlbackup)", systemImage: "square.and.arrow.up.on.square") }
                         Button { importingFile = true } label: { Label("Восстановить (.json, .rwlbackup)", systemImage: "clock.arrow.circlepath") }
                     } label: { Image(systemName: "plus") }
                 }
@@ -182,6 +191,20 @@ struct ProfilesView: View {
             }
             .sheet(isPresented: $buildingGroup) { GroupBuilderView() }
             .sheet(item: $sharing) { target in ShareSheet(url: target.url) }
+            .photosPicker(isPresented: $pickingQRPhoto, selection: $qrPhoto, matching: .images)
+            .onChange(of: qrPhoto) { item in
+                guard let item else { return }
+                qrPhoto = nil
+                Task {
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    let codes = data.map(QRCodes.read) ?? []
+                    if codes.isEmpty {
+                        store.message = String(localized: "На фото не найден QR-код")
+                    } else {
+                        await store.importText(codes.joined(separator: "\n"))
+                    }
+                }
+            }
             .sheet(isPresented: $scanning) {
                 QRScannerView { code in Task { await store.importText(code) } }
             }
@@ -196,6 +219,9 @@ struct ProfilesView: View {
                 } else {
                     store.message = "Не удалось прочитать файл"
                 }
+            }
+            .sheet(item: $testingServer) { profile in
+                ServerTestsView(profile: profile).environmentObject(store)
             }
             .sheet(item: $editing) { target in
                 ProfileEditorView(original: target.profile)
@@ -289,6 +315,14 @@ struct SettingsView: View {
                 Section("Серверы") {
                     NavigationLink("Мои серверы (установка по SSH)") { DeployListView() }
                 }
+                Section {
+                    NavigationLink("Скорость и соединения") { StatsView() }
+                    Toggle("Статистика туннеля", isOn: $store.settings.stats)
+                    Toggle("Дашборд sing-box", isOn: $store.settings.dashboard)
+                        .disabled(!Dashboard.bundled)
+                } header: { Text("Статистика") } footer: {
+                    Text("Статистика и дашборд работают только на этом устройстве (127.0.0.1) под секретным ключом; дашборд занимает часть памяти туннеля. Изменения применяются при следующем подключении.")
+                }
                 Section("Туннель") {
                     Toggle("IPv6", isOn: $store.settings.ipv6)
                     Toggle("Локальная сеть напрямую", isOn: $store.settings.bypassLAN)
@@ -330,10 +364,15 @@ struct LogView: View {
             .navigationTitle("Журнал")
             .toolbar {
                 Button { reload() } label: { Image(systemName: "arrow.clockwise") }
+                Button { sharing = Diagnostics.export().map(ShareTarget.init) } label: { Image(systemName: "stethoscope") }
+                    .accessibilityLabel("Экспорт диагностики")
             }
+            .sheet(item: $sharing) { ShareSheet(url: $0.url) }
             .onAppear(perform: reload)
         }
     }
+
+    @State private var sharing: ShareTarget?
 
     private func reload() {
         text = (try? String(contentsOf: AppGroup.tunnelLogFile, encoding: .utf8)) ?? ""
@@ -451,5 +490,15 @@ struct RuleSetsView: View {
         }
         .navigationTitle("Списки правил")
         .toolbar { EditButton() }
+    }
+}
+
+/// QR codes in a picture (RawlineMobile's import from a photo), read with Core Image.
+enum QRCodes {
+    static func read(_ data: Data) -> [String] {
+        guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]),
+              let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+        else { return [] }
+        return detector.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
     }
 }

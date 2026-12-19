@@ -51,6 +51,7 @@ func check(p rlios.Profile) error {
 	// Routing features ride along so their config is checked too.
 	settings.DirectRU = true
 	settings.RuleSets = []rlios.RuleSet{{Name: "ads", URL: "https://example.com/ads.srs", Action: "block"}}
+	settings.Stats, settings.APISecret, settings.DashboardPath = true, "check-secret", "/tmp/sb-dashboard"
 	run, err := rlios.BuildConfig(p, settings)
 	if err != nil {
 		return err
@@ -108,6 +109,8 @@ func main() {
 		"http://user:pw@proxy.example.com:3128",
 		"wireguard://YNXtAzepDqRv9H52osJVDQnznT5AL11eVK3Esi4aaV4=@wg.example.com:51820?publickey=Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON+GwPq7SOV4=&address=10.0.0.2,fd00::2&reserved=1,2,3&mtu=1280",
 		"awg://YNXtAzepDqRv9H52osJVDQnznT5AL11eVK3Esi4aaV4=@1.2.3.4:443?publickey=Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON+GwPq7SOV4=&address=10.8.0.2/32&jc=4&jmin=40&jmax=70&h1=1234",
+		"phobos://W0ludGVyZmFjZV0KUHJpdmF0ZUtleSA9IFlOWHRBemVwRHFSdjlINTJvc0pWRFFuem5UNUFMMTFlVkszRXNpNGFhVjQ9CkFkZHJlc3MgPSAxMC4wLjAuMi8zMgpbUGVlcl0KUHVibGljS2V5ID0gWjFYWExzS1lrWXh1aVlqSklrUnZ0SUtGZXBDWUhUZ09OK0d3UHE3U09WND0KRW5kcG9pbnQgPSAxMjcuMC4wLjE6MTMyNTUKW2luc3RhbmNlXQp0YXJnZXQgPSAxLjIuMy40OjQ0MwprZXkgPSBzZWNyZXRrZXkKbWFza2luZyA9IFNUVU4K#Phobos%20WG",
+		"phobos://W2luc3RhbmNlXQptb2RlID0gc29ja3M1CnRhcmdldCA9IDEuMi4zLjQ6ODQ0MwprZXkgPSBzZWNyZXRrZXkKW3NvY2tzNV0KbG9naW4gPSB1CnBhc3N3b3JkID0gcAo#Phobos%20SOCKS",
 		"anytls://pw@a.example.com:443?sni=a.example.com",
 		"ssr://" + b64("1.2.3.4:8388:auth_aes128_md5:aes-256-cfb:tls1.2_ticket_auth:"+b64("pw")+"/?remarks="+b64("r")),
 		"shadowtls://secret@st.example.com:443?version=3&sni=www.bing.com",

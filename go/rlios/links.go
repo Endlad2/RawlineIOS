@@ -44,10 +44,7 @@ type Profile struct {
 
 // Schemes RawlineMobile imports that run through a native client process on Android. On iOS each
 // one must become an in-process library first (PORTING.md, stage 3+).
-var nativeSchemes = map[string]string{
-	"wdttplus": "wdttplus",
-	"phobos":   "phobos",
-}
+var nativeSchemes = map[string]string{}
 
 // ParseText splits a pasted text, a QR payload or a subscription body into profiles. Base64
 // subscription bodies, sing-box JSON (one outbound or a full config) and line lists are accepted.
@@ -65,6 +62,14 @@ func ParseText(text string) ([]Profile, error) {
 		p, err := parseOvpn(text)
 		if err != nil {
 			return nil, fmt.Errorf("openvpn: %w", err)
+		}
+		p.Supported = true
+		return []Profile{p}, nil
+	}
+	if looksLikeWGConf(text) {
+		p, err := parseWGConf(strings.ReplaceAll(text, "\r\n", "\n"), "")
+		if err != nil {
+			return nil, err
 		}
 		p.Supported = true
 		return []Profile{p}, nil
@@ -115,6 +120,8 @@ func ParseLink(link string) (Profile, error) {
 		err error
 	)
 	switch scheme {
+	case "phobos":
+		p, err = parsePhobos(link)
 	case "vless":
 		p, err = parseVLESS(link)
 	case "vmess":
@@ -881,6 +888,7 @@ var proxyTypes = map[string]bool{
 	"hysteria2": true, "tuic": true, "socks": true, "http": true, "wireguard": true, "anytls": true,
 	"shadowtls": true, "naive": true, "ssh": true, "mieru": true, "snell": true, "juicity": true,
 	"openvpn": true, "openconnect": true, "masque": true, "dnstt": true, "masterdns": true, "trusttunnel": true,
+	"phobos": true,
 }
 
 var xrayProxyProtocols = map[string]bool{

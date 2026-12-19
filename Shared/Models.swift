@@ -75,12 +75,21 @@ struct VPNSettings: Codable, Equatable {
     var directCIDRs: [String] = []
     var directRU = false
     var ruleSets: [RuleSet] = []
+    /// The clash API on loopback for the traffic and connections screens (rlios.Settings.Stats).
+    var stats = true
+    /// The sing-box dashboard served by the tunnel (costs some of the extension's memory).
+    var dashboard = false
+    /// Guards the loopback APIs; made once per install.
+    var apiSecret = UUID().uuidString
+    /// Set only in the copy the app builds a config from: where the dashboard was unpacked.
+    var dashboardPath: String?
 
     enum CodingKeys: String, CodingKey {
         case logLevel = "log_level", remoteDNS = "remote_dns", directDNS = "direct_dns", mtu, ipv6
         case bypassLAN = "bypass_lan", sniff, strictRoute = "strict_route"
         case directDomains = "direct_domains", directCIDRs = "direct_cidrs"
         case directRU = "direct_ru", ruleSets = "rule_sets"
+        case stats, dashboard, apiSecret = "api_secret", dashboardPath = "dashboard_path"
     }
 
     init() {}
@@ -100,6 +109,9 @@ struct VPNSettings: Codable, Equatable {
         directCIDRs = try c.decodeIfPresent([String].self, forKey: .directCIDRs) ?? []
         directRU = try c.decodeIfPresent(Bool.self, forKey: .directRU) ?? false
         ruleSets = try c.decodeIfPresent([RuleSet].self, forKey: .ruleSets) ?? []
+        stats = try c.decodeIfPresent(Bool.self, forKey: .stats) ?? d.stats
+        dashboard = try c.decodeIfPresent(Bool.self, forKey: .dashboard) ?? false
+        apiSecret = try c.decodeIfPresent(String.self, forKey: .apiSecret) ?? d.apiSecret
     }
 
     static func load() -> VPNSettings {

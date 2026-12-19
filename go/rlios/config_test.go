@@ -66,13 +66,6 @@ func TestBuildConfigWireGuardEndpoint(t *testing.T) {
 	}
 }
 
-func TestBuildConfigRefusesNative(t *testing.T) {
-	p := mustParse(t, "phobos://x")
-	if _, err := BuildConfig(p, DefaultSettings()); err == nil || !strings.Contains(err.Error(), "phobos") {
-		t.Fatalf("got %v", err)
-	}
-}
-
 func TestDNSServerForms(t *testing.T) {
 	for addr, typ := range map[string]string{"tls://dns.google": "tls", "8.8.8.8": "udp", "h3://dns.example/q": "h3", "local": "local"} {
 		s, err := dnsServer("t", addr, "")
@@ -201,5 +194,25 @@ func TestRoutingRules(t *testing.T) {
 	settings, _ := json.Marshal(s)
 	if _, err := BuildConfigJSON(string(raw), string(settings)); err == nil {
 		t.Fatal("http rule-set accepted")
+	}
+}
+
+func TestStatsAndDashboardAPI(t *testing.T) {
+	p := mustParse(t, "trojan://pw@t.example:443#T")
+	s := DefaultSettings()
+	s.Stats, s.APISecret, s.DashboardPath = true, "sec", "/g/sb-dashboard"
+	run, err := BuildConfig(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(run.Core)
+	if !strings.Contains(string(raw), `"external_controller":"127.0.0.1:19190"`) || !strings.Contains(string(raw), `"type":"api"`) ||
+		!strings.Contains(string(raw), `"path":"/g/sb-dashboard"`) {
+		t.Fatal(string(raw))
+	}
+	s.APISecret = ""
+	run, _ = BuildConfig(p, s)
+	if raw, _ := json.Marshal(run.Core); strings.Contains(string(raw), "clash_api") {
+		t.Fatal("API without a secret")
 	}
 }

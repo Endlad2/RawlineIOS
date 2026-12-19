@@ -57,6 +57,8 @@ final class VPNController: ObservableObject {
         lastError = nil
         do {
             var error: NSError?
+            var settings = settings
+            if settings.dashboard, let path = Dashboard.install() { settings.dashboardPath = path }
             var settingsJSON = settings.json
             // A profile on the bound VK account gets a fresh calls token for this launch only.
             if let data = profile.json.data(using: .utf8),

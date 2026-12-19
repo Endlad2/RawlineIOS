@@ -32,6 +32,85 @@ extension ProfileStore {
         }
     }
 
+    /// Writes a `.rwlbackup` that Rawline on Android and the desktop restore: the desktop schema's database with
+    /// the profiles (sing-box outbounds; native transports in their RawlineMobile JSON) and subscriptions as groups.
+    func exportRwlBackup() -> URL? {
+        let temp = FileManager.default.temporaryDirectory
+        let dbURL = temp.appendingPathComponent(UUID().uuidString + ".db")
+        defer { try? FileManager.default.removeItem(at: dbURL) }
+        var sqlite: OpaquePointer?
+        guard sqlite3_open_v2(dbURL.path, &sqlite, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
+            sqlite3_close(sqlite)
+            message = String(localized: "Не удалось создать базу резервной копии")
+            return nil
+        }
+        var failed = false
+        func exec(_ sql: String, _ values: [Any?] = []) {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(sqlite, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { failed = true; return }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            for (i, value) in values.enumerated() {
+                let index = Int32(i + 1)
+                switch value {
+                case let v as Int64: sqlite3_bind_int64(stmt, index, v)
+                case let v as Int: sqlite3_bind_int64(stmt, index, Int64(v))
+                case let v as String: sqlite3_bind_text(stmt, index, v, -1, transient)
+                default: sqlite3_bind_null(stmt, index)
+                }
+            }
+            if sqlite3_step(stmt) != SQLITE_DONE { failed = true }
+        }
+        exec("PRAGMA journal_mode=DELETE")
+        failed = false
+        for ddl in RwlSchema.ddl { exec(ddl) }
+        exec("BEGIN")
+        // Group 1 holds the profiles added by hand; each subscription is a group with its URL.
+        var groups: [(id: Int64, name: String, url: String?, members: [Int64])] = [(1, "Default", nil, [])]
+        var groupBySub: [String: Int] = [:]
+        for sub in db.subscriptions {
+            groupBySub[sub.id.uuidString] = groups.count
+            groups.append((Int64(groups.count + 1), sub.name, sub.url, []))
+        }
+        var nextProfile: Int64 = 0
+        var remember: Int64 = -1919
+        for profile in db.profiles where !profile.isGroup {
+            let outbound = RliosBackupOutbound(profile.json)
+            if outbound.isEmpty { continue }
+            nextProfile += 1
+            let slot = profile.group.flatMap { groupBySub[$0] } ?? 0
+            groups[slot].members.append(nextProfile)
+            if profile.id == db.selected { remember = nextProfile }
+            exec("INSERT INTO profiles (id, type, name, gid, outbound_json) VALUES (?, ?, ?, ?, ?)",
+                 [nextProfile, profile.type, profile.name, groups[slot].id, outbound])
+        }
+        for (order, group) in groups.enumerated() {
+            let members = "[" + group.members.map(String.init).joined(separator: ",") + "]"
+            exec("INSERT INTO groups (id, name, url, profiles_json) VALUES (?, ?, ?, ?)", [group.id, group.name, group.url, members])
+            exec("INSERT INTO groups_order (group_id, display_order) VALUES (?, ?)", [group.id, Int64(order)])
+        }
+        exec("INSERT INTO entity_ids (profile_last_id, group_last_id, route_profile_last_id, otp_profile_last_id) VALUES (?, ?, 0, 0)",
+             [nextProfile, Int64(groups.count)])
+        exec("INSERT INTO settings (key, value) VALUES ('current_group', '1')")
+        exec("INSERT INTO settings (key, value) VALUES ('remember_id', ?)", [String(remember)])
+        exec("COMMIT")
+        sqlite3_close(sqlite)
+        if failed {
+            message = String(localized: "Не удалось создать базу резервной копии")
+            return nil
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
+        let url = temp.appendingPathComponent("rawline-ios-\(stamp).rwlbackup")
+        var error: NSError?
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        if !RliosWriteBackup(dbURL.path, url.path, UIDevice.current.identifierForVendor?.uuidString ?? "", UIDevice.current.name,
+                             version, true, true, &error) {
+            message = error?.localizedDescription
+            return nil
+        }
+        return url
+    }
+
     /// A file from the importer: a backup is restored, anything else is imported as text. Returns false
     /// when the file is no backup.
     func restoreIfBackup(_ url: URL) -> Bool {
@@ -127,4 +206,21 @@ struct ShareSheet: UIViewControllerRepresentable {
 struct ShareTarget: Identifiable {
     let url: URL
     var id: String { url.path }
+}
+
+/// The tables of a fresh desktop `rawline.db` (RawlineMobile's DesktopSchema.DDL); update together with it.
+enum RwlSchema {
+    static let ddl = [
+        "CREATE TABLE IF NOT EXISTS entity_ids (profile_last_id INTEGER NOT NULL DEFAULT 0, group_last_id INTEGER NOT NULL DEFAULT 0, route_profile_last_id INTEGER NOT NULL DEFAULT 0, otp_profile_last_id INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS profiles (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT, gid INTEGER NOT NULL DEFAULT 0, latency INTEGER NOT NULL DEFAULT 0, dl_speed TEXT, ul_speed TEXT, test_country TEXT, ip_out TEXT, outbound_json TEXT NOT NULL, traffic_dl INTEGER NOT NULL DEFAULT 0, traffic_up INTEGER NOT NULL DEFAULT 0, service_checks TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), FOREIGN KEY(gid) REFERENCES groups(id) ON DELETE CASCADE)",
+        "ALTER TABLE profiles ADD COLUMN latency_at INTEGER NOT NULL DEFAULT 0",
+        "CREATE INDEX IF NOT EXISTS idx_profiles_name ON profiles(name)",
+        "CREATE TABLE IF NOT EXISTS groups (id INTEGER PRIMARY KEY, archive INTEGER NOT NULL DEFAULT 0, skip_auto_update INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', url TEXT, info TEXT, sub_last_update INTEGER NOT NULL DEFAULT 0, front_proxy_id INTEGER NOT NULL DEFAULT -1, landing_proxy_id INTEGER NOT NULL DEFAULT -1, column_width_json TEXT, profiles_json TEXT NOT NULL DEFAULT '[]', scroll_last_profile INTEGER NOT NULL DEFAULT -1, auto_clear_unavailable INTEGER NOT NULL DEFAULT 0, test_sort_by INTEGER NOT NULL DEFAULT 0, traffic_sort_by INTEGER NOT NULL DEFAULT 0, test_items_to_show INTEGER NOT NULL DEFAULT 0, type_sort_by INTEGER NOT NULL DEFAULT 0, sub_options_json TEXT NOT NULL DEFAULT '{}', sub_metadata_json TEXT NOT NULL DEFAULT '{}', sort_method INTEGER NOT NULL DEFAULT 0, sort_descending INTEGER NOT NULL DEFAULT 0, route_id INTEGER NOT NULL DEFAULT -1, import_sub_route INTEGER NOT NULL DEFAULT 0, pinned_json TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')))",
+        "CREATE TABLE IF NOT EXISTS groups_order (group_id INTEGER NOT NULL PRIMARY KEY, display_order INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS route_profiles (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', default_outbound_id INTEGER NOT NULL DEFAULT -1, is_raw INTEGER NOT NULL DEFAULT 0, raw_route TEXT NOT NULL DEFAULT '', prevent_modifications INTEGER NOT NULL DEFAULT 0, is_remote INTEGER NOT NULL DEFAULT 0, remote_url TEXT NOT NULL DEFAULT '', auto_update INTEGER NOT NULL DEFAULT 0, remote_last_update INTEGER NOT NULL DEFAULT 0, endpoint_profile_ids TEXT NOT NULL DEFAULT '[]', inner_hop_endpoint_ids TEXT NOT NULL DEFAULT '[]', dns_json TEXT NOT NULL DEFAULT '', custom_dns INTEGER NOT NULL DEFAULT 0, source_gid INTEGER NOT NULL DEFAULT -1, created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')))",
+        "CREATE TABLE IF NOT EXISTS route_rules (route_profile_id INTEGER NOT NULL, rule_order INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', type INTEGER NOT NULL DEFAULT 0, ip_version TEXT, network TEXT, protocol TEXT, inbound_json TEXT, domain_json TEXT, domain_suffix_json TEXT, domain_keyword_json TEXT, domain_regex_json TEXT, source_ip_cidr_json TEXT, source_ip_is_private INTEGER NOT NULL DEFAULT 0, ip_cidr_json TEXT, ip_is_private INTEGER NOT NULL DEFAULT 0, source_port_json TEXT, source_port_range_json TEXT, port_json TEXT, port_range_json TEXT, process_name_json TEXT, process_path_json TEXT, process_path_regex_json TEXT, rule_set_json TEXT, invert INTEGER NOT NULL DEFAULT 0, outbound_id INTEGER NOT NULL DEFAULT -2, action TEXT NOT NULL DEFAULT 'route', reject_method TEXT, no_drop INTEGER NOT NULL DEFAULT 0, override_address TEXT, override_port TEXT, sniffers_json TEXT, sniff_override_dest INTEGER NOT NULL DEFAULT 0, strategy TEXT, wifi_ssid_json TEXT, wifi_bssid_json TEXT, tls_spoof TEXT, tls_spoof_method TEXT, package_name_json TEXT, tls_fragment INTEGER NOT NULL DEFAULT 0, tls_fragment_fallback_delay TEXT, tls_record_fragment INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, network_type_json TEXT, network_is_expensive INTEGER NOT NULL DEFAULT 0, package_name_regex_json TEXT, PRIMARY KEY (route_profile_id, rule_order), FOREIGN KEY(route_profile_id) REFERENCES route_profiles(id) ON DELETE CASCADE)",
+        "CREATE TABLE IF NOT EXISTS otp_profiles (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', issuer TEXT NOT NULL DEFAULT '', secret TEXT NOT NULL DEFAULT '', algorithm INTEGER NOT NULL DEFAULT 0, type INTEGER NOT NULL DEFAULT 0, digits INTEGER NOT NULL DEFAULT 6, period INTEGER NOT NULL DEFAULT 30, counter INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')))",
+        "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS markers (key TEXT PRIMARY KEY, marked_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')))",
+    ]
 }

@@ -32,7 +32,20 @@ type Settings struct {
 	// VKAccount is the bound VK account (the app's "Аккаунт VK"): the app adds it to the settings it
 	// passes when it connects, with a fresh calls token; it is never saved with the settings.
 	VKAccount *VKAccount `json:"vk_account,omitempty"`
+	// Stats serves the clash API on loopback for the app's traffic and connections screens (RawlineMobile's
+	// LiveStats / CurrentConnections); APISecret guards it and the dashboard.
+	Stats     bool   `json:"stats,omitempty"`
+	APISecret string `json:"api_secret,omitempty"`
+	// DashboardPath, when set, serves the sing-box dashboard the app unpacked there through the core's api
+	// service (RawlineMobile's SingBoxDashboard).
+	DashboardPath string `json:"dashboard_path,omitempty"`
 }
+
+// Loopback ports of the clash API and the dashboard's api service.
+const (
+	StatsAPIPort     = 19190
+	DashboardAPIPort = 19191
+)
 
 // VKAccount is what a transport needs of a bound VK account: a calls token and this install's device id
 // (RawlineMobile's AccountLab.slotTurnAccount).
@@ -285,10 +298,24 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	if len(set.endpoints) > 0 {
 		config["endpoints"] = set.endpoints
 	}
+	experimental := map[string]any{}
 	if len(ruleSets) > 0 {
 		config["route"].(map[string]any)["rule_set"] = ruleSets
 		// Keeps downloaded rule-sets between starts (relative to the core's working directory).
-		config["experimental"] = map[string]any{"cache_file": map[string]any{"enabled": true, "path": "cache.db"}}
+		experimental["cache_file"] = map[string]any{"enabled": true, "path": "cache.db"}
+	}
+	if settings.Stats && settings.APISecret != "" {
+		experimental["clash_api"] = map[string]any{"external_controller": fmt.Sprintf("127.0.0.1:%d", StatsAPIPort), "secret": settings.APISecret}
+	}
+	if len(experimental) > 0 {
+		config["experimental"] = experimental
+	}
+	if settings.DashboardPath != "" && settings.APISecret != "" {
+		origin := fmt.Sprintf("http://127.0.0.1:%d", DashboardAPIPort)
+		config["services"] = append(config["services"].([]any), map[string]any{"type": "api", "tag": "api",
+			"listen": "127.0.0.1", "listen_port": DashboardAPIPort, "secret": settings.APISecret,
+			"access_control_allow_origin": []string{origin},
+			"dashboard":                   map[string]any{"enabled": true, "path": settings.DashboardPath}})
 	}
 	run.Core = config
 	return run, nil

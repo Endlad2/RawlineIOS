@@ -143,12 +143,30 @@ func TestWireGuardAndAmnezia(t *testing.T) {
 	}
 }
 
-func TestNativeSchemesKeptForLaterStages(t *testing.T) {
-	for _, link := range []string{"phobos://z"} {
-		p := mustParse(t, link)
-		if !p.Native || p.Supported {
-			t.Fatalf("%s: %+v", link, p)
-		}
+func TestPhobosAndWGConf(t *testing.T) {
+	conf := "[Interface]\nPrivateKey = PRIV\nAddress = 10.0.0.2\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = PUB\nAllowedIPs = 0.0.0.0/0\n" +
+		"Endpoint = 127.0.0.1:13255\nPersistentKeepalive = 25\n\n[instance]\nsource-lport = 13255\ntarget = 5.6.7.8:443\nkey = sekret\n" +
+		"masking = MEDIA\nmedia-ssrc = 0x10\nmax-dummy = none\n"
+	p := mustParse(t, "phobos://"+base64.RawURLEncoding.EncodeToString([]byte(conf))+"#My%20WG")
+	peer := p.Outbound["peers"].([]any)[0].(map[string]any)
+	obfs := p.Outbound["obfs"].(map[string]any)
+	if !p.Supported || p.Name != "My WG" || !p.Endpoint || peer["address"] != "5.6.7.8" || peer["port"] != 443 ||
+		obfs["type"] != "wg-obfuscator" || obfs["key"] != "sekret" || obfs["masking"] != "media" || obfs["media_ssrc"] != uint32(16) ||
+		obfs["max_dummy"] != nil || p.Outbound["mtu"] != 1280 {
+		t.Fatalf("%+v", p)
+	}
+	socks := "[instance]\nmode = socks5\ntarget = [2001:db8::1]:8443\nkey = k\n[socks5]\nlogin = u\npassword = none\n"
+	p = mustParse(t, "phobos://"+base64.RawURLEncoding.EncodeToString([]byte(socks)))
+	if p.Type != "phobos" || p.Outbound["server"] != "2001:db8::1" || p.Outbound["server_port"] != 8443 || p.Outbound["username"] != "u" ||
+		p.Outbound["password"] != nil {
+		t.Fatalf("%+v", p)
+	}
+	if _, err := ParseLink("phobos://" + base64.RawURLEncoding.EncodeToString([]byte("[Interface]\nPrivateKey = x\n"))); err == nil {
+		t.Fatal("broken conf accepted")
+	}
+	list, err := ParseText("[Interface]\r\nPrivateKey = PRIV\r\nAddress = 10.0.0.2/32\r\nJc = 4\r\nH1 = 5\r\n[Peer]\r\nPublicKey = PUB\r\nEndpoint = vpn.example:51820\r\n")
+	if err != nil || list[0].Type != "amneziawg" || get(list[0].Outbound, "amnezia_wg", "jc") != 4 {
+		t.Fatalf("%+v %v", list, err)
 	}
 }
 
