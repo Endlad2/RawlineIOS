@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// The auto-selector's state while it runs (RawlineMobile's group status): which member the urltest group uses
+/// now and each member's last probe, from the tunnel's clash API; "Проверить" probes them all at once.
+@MainActor
+final class AutoSelectModel: ObservableObject {
+    struct Member: Identifiable {
+        let tag: String
+        let name: String
+        let delay: Int?
+        var id: String { tag }
+    }
+
+    @Published var now: String?
+    @Published var members: [Member] = []
+    @Published var error: String?
+    @Published var testing = false
+    private var group = ""
+
+    /// Names of the group's members in order: tag "<group>-<i>" is members[i].
+    static func names(_ profile: StoredProfile) -> [String] {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(profile.json.utf8)) as? [String: Any],
+              let members = object["members"] as? [[String: Any]] else { return [] }
+        return members.map { ($0["name"] as? String) ?? ($0["server"] as? String) ?? "?" }
+    }
+
+    func load(profile: StoredProfile, secret: String) async {
+        do {
+            let (data, _) = try await URLSession.shared.data(for: CoreAPI.request("/proxies", secret: secret))
+            guard let proxies = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["proxies"] as? [String: [String: Any]],
+                  let (tag, entry) = proxies.first(where: { ($0.value["type"] as? String)?.lowercased() == "urltest" }) else {
+                error = String(localized: "Группа автовыбора не запущена")
+                return
+            }
+            group = tag
+            let names = Self.names(profile)
+            func name(_ member: String) -> String {
+                if let i = member.split(separator: "-").last.flatMap({ Int($0) }), names.indices.contains(i) { return names[i] }
+                return member
+            }
+            now = (entry["now"] as? String).map(name)
+            members = ((entry["all"] as? [String]) ?? []).map { member in
+                let history = proxies[member]?["history"] as? [[String: Any]]
+                let delay = history?.last?["delay"] as? Int
+                return Member(tag: member, name: name(member), delay: delay.flatMap { $0 > 0 ? $0 : nil })
+            }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func probe(profile: StoredProfile, secret: String) async {
+        guard !group.isEmpty else { return }
+        testing = true
+        defer { testing = false }
+        let path = "/group/\(group)/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000"
+        var request = CoreAPI.request(path, secret: secret)
+        request.timeoutInterval = 15
+        _ = try? await URLSession.shared.data(for: request)
+        await load(profile: profile, secret: secret)
+    }
+}
+
+struct AutoSelectView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @EnvironmentObject private var vpn: VPNController
+    @StateObject private var model = AutoSelectModel()
+
+    var body: some View {
+        Form {
+            if let error = model.error {
+                Section { Text(error).foregroundStyle(.secondary) }.mobileRow()
+            }
+            if let now = model.now {
+                Section("Сейчас используется") { Text(now).font(.headline) }.mobileRow()
+            }
+            Section {
+                ForEach(model.members) { member in
+                    HStack {
+                        Text(member.name)
+                        Spacer()
+                        if let delay = member.delay {
+                            Text("\(delay) ms").foregroundStyle(ServerRow.color(delay))
+                        } else {
+                            Text("—").foregroundStyle(.secondary)
+                        }
+                        if member.name == model.now { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                    }
+                }
+                Button(model.testing ? "Проверяю…" : "Проверить все сейчас") {
+                    guard let profile = store.selected else { return }
+                    Task { await model.probe(profile: profile, secret: store.settings.apiSecret) }
+                }
+                .disabled(model.testing || model.members.isEmpty)
+            } header: {
+                Text("Серверы группы")
+            } footer: {
+                Text("Группа проверяет серверы раз в 5 минут, пока туннель передаёт трафик, и переключается, если другой быстрее больше чем на 80 мс.")
+            }.mobileRow()
+        }
+        .mobileForm()
+        .navigationTitle("Автовыбор")
+        .toolbar(.visible, for: .navigationBar)
+        .task(id: vpn.status) {
+            guard vpn.status == .connected, let profile = store.selected else {
+                model.error = String(localized: "Подключитесь к группе автовыбора")
+                return
+            }
+            while !Task.isCancelled {
+                await model.load(profile: profile, secret: store.settings.apiSecret)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+}

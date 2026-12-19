@@ -39,7 +39,7 @@ struct MobileHomeView: View {
     @State private var openSwipe: UUID?
     @State private var confirmDelete: StoredProfile?
 
-    enum Route: Hashable { case settings, routing, subscriptions, stats, logs, subscription(UUID) }
+    enum Route: Hashable { case settings, routing, subscriptions, stats, logs, autoSelect, subscription(UUID) }
 
     private var subscription: Subscription? { store.db.subscriptions.first { $0.id.uuidString == groupID } }
     private var groupTitle: String { subscription?.name ?? String(localized: "Список серверов") }
@@ -85,6 +85,7 @@ struct MobileHomeView: View {
                 case .subscriptions: MobileSubscriptionsView()
                 case .stats: StatsView()
                 case .logs: LogView()
+                case .autoSelect: AutoSelectView()
                 case .subscription(let id):
                     if let sub = store.db.subscriptions.first(where: { $0.id == id }) { SubscriptionView(sub: sub) }
                 }
@@ -134,6 +135,9 @@ struct MobileHomeView: View {
                 Button { go(.subscriptions) } label: { Label("Подписки и группы", systemImage: "list.bullet.rectangle") }
                 Button { go(.stats) } label: { Label("Скорость и соединения", systemImage: "chart.xyaxis.line") }
                 Button { go(.logs) } label: { Label("Журнал", systemImage: "doc.plaintext") }
+                if store.selected?.type == "urltest" {
+                    Button { go(.autoSelect) } label: { Label("Состояние автовыбора", systemImage: "bolt.horizontal.circle") }
+                }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 22, weight: .semibold)).foregroundStyle(palette.text)
                     .frame(width: 62, height: 62).glass(31)
@@ -251,6 +255,13 @@ struct MobileHomeView: View {
                 let group = selected.group.flatMap { g in store.db.subscriptions.first { $0.id.uuidString == g }?.name } ?? String(localized: "Список серверов")
                 (Text(group).foregroundColor(palette.muted) + Text("  ·  ").foregroundColor(palette.muted) + Text(CountryFlags.split(selected.name).rest))
                     .font(.geologica(15)).lineLimit(2).multilineTextAlignment(.center)
+            }
+            if connected, store.selected?.type == "urltest" {
+                Button { go(.autoSelect) } label: {
+                    Label("Автовыбор: состояние", systemImage: "bolt.horizontal.circle").font(.geologica(14))
+                }
+                .foregroundStyle(palette.accent)
+                .disabled(!store.settings.stats)
             }
         }
         .frame(maxWidth: .infinity)
