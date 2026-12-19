@@ -48,7 +48,6 @@ var nativeSchemes = map[string]string{
 	"stormdns":  "masterdns",
 	"cottendns": "cottendns",
 	"soar":      "soar",
-	"sstp":      "sstp",
 	"aivpn":     "aivpn",
 	"phobos":    "phobos",
 }
@@ -157,6 +156,8 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseTrustTunnel(link)
 	case "qwdtt":
 		p, err = parseQwdtt(link)
+	case "sstp":
+		p, err = parseSstp(link)
 	case "dnst":
 		p, err = parseDnst(link)
 	case "masque":

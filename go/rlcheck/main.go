@@ -169,7 +169,12 @@ func main() {
 		"urltest": func() (rlios.Profile, error) { return rlios.NewGroup("urltest", "", parsed) },
 		"qwdtt": func() (rlios.Profile, error) {
 			rlios.RegisterCarrier("qwdtt", func() rlios.Carrier { return linkedCarrier{} })
+			rlios.RegisterCarrier("sstp", func() rlios.Carrier { return linkedCarrier{} })
 			return rlios.ParseLink("qwdtt://config?peer=203.0.113.7:56000&pass=pw&hashes=abc,def&mode=wg&workers=27#q")
+		},
+		"sstp": func() (rlios.Profile, error) {
+			rlios.RegisterCarrier("sstp", func() rlios.Carrier { return linkedCarrier{} })
+			return rlios.ParseLink("sstp://u:p@vpn.example.com?sni=a.example.com#s")
 		},
 		"openvpn": func() (rlios.Profile, error) {
 			profiles, err := rlios.ParseText(ovpnSample())

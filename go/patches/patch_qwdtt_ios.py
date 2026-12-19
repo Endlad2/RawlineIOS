@@ -1,166 +1,45 @@
 """Turn Rawline's qwdtt program (package main, run as a child process on desktop and Android) into the
-in-process package RawlineCore/carriers/qwdtt for the iOS Network Extension, where child processes
-are not allowed and every Go component shares one runtime.
+in-process package RawlineCore/carriers/qwdtt for the iOS Network Extension (carrierpatch.py has the
+common steps).
 
 usage: patch_qwdtt_ios.py <Rawline checkout> <RawlineCore dir (Rawline/core)>
 
-What changes, and why:
-- package main -> package qwdtt; main() -> runMain(), called by Run(args, stdin) in rlios_entry.go.
-- os.Exit / log.Fatal in main.go -> panics of exitCode, recovered by Run: exiting would kill the tunnel.
-- os.Stdin -> rlStdin, a pipe Run's caller writes control lines into (STOP, CAPTCHA_RESULT|...).
-- no signal handling (the extension has no SIGTERM to catch).
-- like Android (scripts/prepare_android_qwdtt.py in RawlineMobile): no MRTT packet bridge (MRTT is its
-  own carrier) and no Windows files; the desktop Chrome captcha (chromedp) is left out on iOS.
-- the internal/ packages move under the new import path.
+qWDTT-specific, like Android (scripts/prepare_android_qwdtt.py in RawlineMobile): no MRTT packet bridge
+(MRTT is its own carrier) and no Windows files; the desktop Chrome captcha (chromedp) is replaced on
+iOS by captcha_ios.go, which hands VK captchas to the app's web view.
 """
 import re
-import shutil
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import carrierpatch  # noqa: E402
 
 rawline, core = Path(sys.argv[1]), Path(sys.argv[2])
 src = rawline / "qwdtt"
 dst = core / "carriers" / "qwdtt"
-if dst.exists():
-    shutil.rmtree(dst)
-dst.mkdir(parents=True)
-
-OLD_MODULE = "wg-turn-client"
-NEW_MODULE = "RawlineCore/carriers/qwdtt"
 
 
-def keep(path: Path) -> bool:
-    name = path.name
-    return (name.endswith(".go") and not name.endswith("_test.go") and not name.endswith("_windows.go")
-            and not name.startswith("mrtt_"))
-
-
-def drop_unused_imports(s: str) -> str:
-    m = re.search(r"\nimport \(\n(.*?)\n\)", s, re.S)
-    if not m:
-        return s
-    body = s[m.end():]
-    lines = []
-    for line in m.group(1).split("\n"):
-        im = re.match(r'\s*(?:(\w+)\s+)?"([^"]+)"', line)
-        if im and im.group(1) not in ("_", "."):
-            name = im.group(1) or im.group(2).rsplit("/", 1)[-1]
-            if re.match(r"v\d+$", name):
-                name = im.group(2).rsplit("/", 2)[-2]
-            name = re.sub(r"^go-", "", name).replace("-", "")
-            if not re.search(r"\b" + re.escape(name) + r"\.", body):
-                continue
-        lines.append(line)
-    return s[:m.start()] + "\nimport (\n" + "\n".join(lines) + "\n)" + s[m.end():]
-
-
-for path in sorted(src.rglob("*.go")):
-    rel = path.relative_to(src)
-    if not keep(path):
-        continue
+def keep(rel: Path) -> bool:
+    name = rel.name
     if rel.parts[0] != "internal" and len(rel.parts) > 1:
-        continue
-    s = path.read_text(encoding="utf-8")
-    s = s.replace('"' + OLD_MODULE + "/", '"' + NEW_MODULE + "/")
-    if len(rel.parts) == 1:
-        s = re.sub(r"^package main$", "package qwdtt", s, count=1, flags=re.M)
-        if "os.Stdin" in s:
-            s = s.replace("os.Stdin", "rlStdin")
-        # Program output (CAPTCHA_SOLVE|..., HASH_CHECK|..., bridge status lines) goes to the run's
-        # stdout callback: the host reads it as RawlineMobile reads the child's stdout.
-        s = re.sub(r"\bfmt\.Print(f|ln)?\(", lambda m: "rlPrint" + (m.group(1) or "") + "(", s)
-        if rel.name in ("captcha_desktop.go", "captcha_auto.go", "captcha_wdttplus.go"):
-            # They drive a desktop Chrome through chromedp: nothing to drive on iOS, and chromedp would
-            # only add code to the extension.
-            assert not s.startswith("//go:build"), rel.name + " gained build tags"
-            s = "//go:build !ios\n\n" + s
-        if rel.name == "main.go":
-            assert s.count("\nfunc main() {") == 1, "qwdtt main() changed"
-            s = s.replace("\nfunc main() {", "\nfunc runMain() {")
-            s = re.sub(r"\tif len\(os\.Args\) == [23] && [^\n]*-mrtt-[^\n]*\{\n(?:\t\t[^\n]*\n)*?\t\}\n", "", s)
-            s = s.replace("os.Exit(", "rlExit(")
-            s = s.replace("log.Fatalf(", "rlFatalf(").replace("log.Fatal(", "rlFatal(")
-            n = s.count("signal.Notify(")
-            assert n == 1, "qwdtt signal handling changed"
-            s = re.sub(r"\tsignal\.Notify\([^\n]*\n", "", s)
-        s = drop_unused_imports(s)
-    out = dst / rel
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(s, encoding="utf-8", newline="\n")
+        return False
+    return not name.endswith("_windows.go") and not name.startswith("mrtt_")
 
-(dst / "rlios_entry.go").write_text('''package qwdtt
 
-import (
-\t"errors"
-\t"flag"
-\t"fmt"
-\t"io"
-\t"log"
-\t"os"
-\t"strings"
-\t"sync"
-)
+def edit(rel: Path, s: str) -> str:
+    if rel.name in ("captcha_desktop.go", "captcha_auto.go", "captcha_wdttplus.go"):
+        # They drive a desktop Chrome through chromedp: nothing to drive on iOS.
+        assert not s.startswith("//go:build"), rel.name + " gained build tags"
+        s = "//go:build !ios\n\n" + s
+    if rel.name == "main.go":
+        assert "func runMain() {" in s, "qwdtt main() changed"
+        s = re.sub(r"\tif len\(os\.Args\) == [23] && [^\n]*-mrtt-[^\n]*\{\n(?:\t\t[^\n]*\n)*?\t\}\n", "", s)
+        s = carrierpatch.drop_unused_imports(s)
+    return s
 
-// Generated by go/patches/patch_qwdtt_ios.py (RawlineIOS).
 
-type exitCode int
-
-var (
-\trunMu   sync.Mutex
-\trlStdin io.Reader = strings.NewReader("")
-)
-
-func rlExit(code int) { panic(exitCode(code)) }
-
-func rlFatal(v ...any) {
-\tlog.Print(v...)
-\tpanic(exitCode(1))
-}
-
-func rlFatalf(format string, v ...any) {
-\tlog.Printf(format, v...)
-\tpanic(exitCode(1))
-}
-
-// Run runs qwdtt with the command line it takes as a program (without the program name) until it
-// stops; control lines (STOP, CAPTCHA_RESULT|...) are read from stdin and its output lines go to
-// stdout. One run at a time.
-func Run(args []string, stdin io.Reader, stdout io.Writer) (err error) {
-\trunMu.Lock()
-\tdefer runMu.Unlock()
-\tif stdin == nil {
-\t\tstdin = strings.NewReader("")
-\t}
-\trlStdin = stdin
-\tif stdout == nil {
-\t\tstdout = io.Discard
-\t}
-\trlStdout = stdout
-\tos.Args = append([]string{"qwdtt"}, args...)
-\tflag.CommandLine = flag.NewFlagSet("qwdtt", flag.ContinueOnError)
-\tdefer func() {
-\t\tif r := recover(); r != nil {
-\t\t\tif code, ok := r.(exitCode); ok {
-\t\t\t\tif code != 0 {
-\t\t\t\t\terr = fmt.Errorf("qwdtt stopped with code %d", int(code))
-\t\t\t\t}
-\t\t\t\treturn
-\t\t\t}
-\t\t\terr = fmt.Errorf("qwdtt: %v", r)
-\t\t}
-\t}()
-\trunMain()
-\treturn nil
-}
-
-var errNotRunning = errors.New("qwdtt is not running")
-
-var rlStdout io.Writer = io.Discard
-
-func rlPrint(a ...any) (int, error)                 { return fmt.Fprint(rlStdout, a...) }
-func rlPrintf(format string, a ...any) (int, error) { return fmt.Fprintf(rlStdout, format, a...) }
-func rlPrintln(a ...any) (int, error)               { return fmt.Fprintln(rlStdout, a...) }
-''', encoding="utf-8", newline="\n")
+carrierpatch.copy_tree(src, dst, "qwdtt", {"wg-turn-client": "RawlineCore/carriers/qwdtt"}, keep, edit)
 (dst / "captcha_ios.go").write_text('''//go:build ios
 
 package qwdtt

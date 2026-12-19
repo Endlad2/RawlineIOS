@@ -69,6 +69,11 @@ func TestQwdttLink(t *testing.T) {
 	if _, err := NewGroup("chain", "", []Profile{mustParse(t, "trojan://pass@t.example.com:443"), p}); err == nil {
 		t.Fatal("native transport accepted as a later hop")
 	}
+	s, err := ParseLink("sstp://vpn%40corp:p%3Ass@vpn.example.com:8443?sni=front.example.com&insecure=1#Work")
+	if err != nil || s.Type != "sstp" || s.Name != "Work" || s.Carrier["username"] != "vpn@corp" ||
+		s.Carrier["password"] != "p:ss" || s.Carrier["server_port"] != 8443 || s.Carrier["allow_insecure"] != true {
+		t.Fatalf("sstp %v %+v", err, s)
+	}
 	if _, err := ParseLink("qwdtt:config?peer=1.2.3.4&pass=x&hashes=a"); err != nil {
 		t.Fatalf("qwdtt:config form: %v", err)
 	}

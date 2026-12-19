@@ -2,11 +2,12 @@
 
 usage: merge_gomod.py <carrier go.mod> <RawlineCore dir>
 
-Modules RawlineCore does not require yet are added at the carrier's pinned versions; modules it
-already requires keep RawlineCore's version, so sing-box and Xray build exactly as on Android.
-`go mod tidy` afterwards fills go.sum and drops what the iOS build does not import.
+RawlineCore's own requirements (as before the first merge, kept in go.mod.rlorig) never change, so
+sing-box and Xray build exactly as on Android. A module only carriers need is required at the highest
+version any of them pins, as Go's minimal version selection would pick for one build.
 """
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,9 +27,26 @@ def requires(text: str) -> dict:
     return out
 
 
+def semver_key(v: str):
+    v = v.split("+")[0].lstrip("v")
+    main, _, pre = v.partition("-")
+    nums = tuple(int(x) if x.isdigit() else 0 for x in main.split("."))
+    # A release sorts after its pre-releases; pseudo-versions compare by their timestamp text.
+    return nums, (1, "") if not pre else (0, pre)
+
+
+orig = core / "go.mod.rlorig"
+if not orig.exists():
+    shutil.copyfile(core / "go.mod", orig)
+core_own = requires(orig.read_text(encoding="utf-8"))
 have = requires((core / "go.mod").read_text(encoding="utf-8"))
 want = requires(carrier_mod.read_text(encoding="utf-8"))
-added = [f"{mod}@{ver}" for mod, ver in sorted(want.items()) if mod not in have]
-for spec in added:
+changed = []
+for mod, ver in sorted(want.items()):
+    if mod in core_own:
+        continue
+    if mod not in have or semver_key(ver) > semver_key(have[mod]):
+        changed.append(f"{mod}@{ver}")
+for spec in changed:
     subprocess.run(["go", "mod", "edit", "-require=" + spec], cwd=core, check=True)
-print(f"{carrier_mod.parent.name}: {len(added)} modules added, {len(want) - len(added)} kept at RawlineCore's versions")
+print(f"{carrier_mod.parent.name}: {len(changed)} modules added or raised")

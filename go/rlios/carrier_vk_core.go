@@ -1,0 +1,20 @@
+//go:build rlios_core && darwin
+
+package rlios
+
+import (
+	"RawlineCore/carriers/qwdtt"
+	"RawlineCore/carriers/sstp"
+)
+
+// extensionQwdttWorkers caps qWDTT's parallel TURN workers inside the Network Extension: every
+// worker holds a DTLS session, a TURN allocation and their buffers, and the Android fan-out (up to
+// 162) would not fit the extension's memory budget. Two groups of nine keep a mobile link's speed.
+const extensionQwdttWorkers = 18
+
+func init() {
+	registerProgram("qwdtt", qwdtt.Run, configFlag("-config"), func(cfg map[string]any) {
+		capInt(cfg, "workers", extensionQwdttWorkers)
+	})
+	registerProgram("sstp", sstp.Run, configFlag("--rawline-config"), nil)
+}

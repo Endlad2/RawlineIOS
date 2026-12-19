@@ -51,15 +51,15 @@ jobs:
           bash scripts/prepare_core_ios.sh "$CORE_DIR"
           mkdir -p "$CORE_DIR/core/cmd/rlcheck"
           cp go/rlcheck/main.go "$CORE_DIR/core/cmd/rlcheck/"
-          mkdir -p "$CORE_DIR/core/cmd/qwdttcheck"
-          cp go/qwdttcheck/main.go "$CORE_DIR/core/cmd/qwdttcheck/"
+          mkdir -p "$CORE_DIR/core/cmd/carriercheck"
+          cp go/carriercheck/main.go "$CORE_DIR/core/cmd/carriercheck/"
           echo "CORE_DIR=$CORE_DIR" >> "$GITHUB_ENV"
       - name: Check every sample link's config
         working-directory: ${{ env.CORE_DIR }}/core
         run: CGO_ENABLED=0 go run -ldflags=-checklinkname=0 -tags with_quic,with_wireguard,with_utls,with_clash_api,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_purego ./cmd/rlcheck
-      - name: qWDTT runs in process
+      - name: Native transports run in process
         working-directory: ${{ env.CORE_DIR }}/core
-        run: CGO_ENABLED=0 go run -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0 ./cmd/qwdttcheck
+        run: CGO_ENABLED=0 go run -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0 ./cmd/carriercheck
 
   core:
     name: RawlineCore xcframework

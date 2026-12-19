@@ -1,0 +1,157 @@
+//go:build rlios_core && darwin
+
+package rlios
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// programCarrier runs a native transport linked into RawlineCore as a package (go/patches/
+// carrierpatch.py made its Run from the program's main) with the private bridge config file and the
+// stdin/stdout control lines RawlineMobile uses for the child process.
+type programCarrier struct {
+	kind   string
+	run    func(args []string, stdin io.Reader, stdout io.Writer) error
+	args   func(configPath string) []string
+	adjust func(cfg map[string]any)
+
+	access   sync.Mutex
+	control  *io.PipeWriter
+	finished chan struct{}
+	result   error
+	file     string
+}
+
+func registerProgram(kind string, run func([]string, io.Reader, io.Writer) error, args func(string) []string, adjust func(map[string]any)) {
+	RegisterCarrier(kind, func() Carrier { return &programCarrier{kind: kind, run: run, args: args, adjust: adjust} })
+}
+
+func configFlag(flag string) func(string) []string {
+	return func(path string) []string { return []string{flag, path} }
+}
+
+// capInt lowers an integer config value (JSON numbers decode as float64) to limit.
+func capInt(cfg map[string]any, key string, limit int) {
+	switch v := cfg[key].(type) {
+	case float64:
+		if v > float64(limit) {
+			cfg[key] = limit
+		}
+	case int:
+		if v > limit {
+			cfg[key] = limit
+		}
+	}
+}
+
+func (c *programCarrier) Start(ctx context.Context, spec CarrierSpec, log func(string)) error {
+	cfg := spec.PrivateConfig()
+	if c.adjust != nil {
+		c.adjust(cfg)
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp("", c.kind+"-*.json")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return err
+	}
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	finished := make(chan struct{})
+	c.access.Lock()
+	c.control, c.finished, c.file = stdinW, finished, f.Name()
+	c.access.Unlock()
+	go func() {
+		err := c.run(c.args(f.Name()), stdinR, stdoutW)
+		_ = stdoutW.Close()
+		c.access.Lock()
+		c.result = err
+		stopped := c.control == nil
+		c.access.Unlock()
+		if !stopped {
+			if err == nil {
+				err = errors.New("exited")
+			}
+			log("transport stopped: " + err.Error())
+		}
+		close(finished)
+	}()
+	go func() {
+		lines := bufio.NewScanner(stdoutR)
+		lines.Buffer(make([]byte, 4096), 64*1024)
+		for lines.Scan() {
+			if line := strings.TrimSpace(lines.Text()); line != "" {
+				log(line)
+			}
+		}
+		_, _ = io.Copy(io.Discard, stdoutR)
+	}()
+	// A broken config fails at once; the handshake then runs in the background while the core's
+	// socks outbound waits for the bridge, as on Android.
+	select {
+	case <-finished:
+		c.access.Lock()
+		err := c.result
+		c.access.Unlock()
+		if err == nil {
+			err = errors.New("exited at start")
+		}
+		_ = c.Close()
+		return err
+	case <-time.After(300 * time.Millisecond):
+		return nil
+	case <-ctx.Done():
+		_ = c.Close()
+		return ctx.Err()
+	}
+}
+
+// Send writes one control line (CAPTCHA_RESULT|..., PAUSE, RESUME, SCREEN_OFF, ...).
+func (c *programCarrier) Send(line string) error {
+	c.access.Lock()
+	control := c.control
+	c.access.Unlock()
+	if control == nil {
+		return errors.New(c.kind + " is not running")
+	}
+	_, err := io.WriteString(control, line+"\n")
+	return err
+}
+
+func (c *programCarrier) Close() error {
+	c.access.Lock()
+	control, finished, file := c.control, c.finished, c.file
+	c.control = nil
+	c.access.Unlock()
+	if control == nil {
+		return nil
+	}
+	defer os.Remove(file)
+	go func() { _, _ = io.WriteString(control, "STOP\n") }()
+	var err error
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		err = errors.New(c.kind + " did not stop in 5 s")
+	}
+	_ = control.Close()
+	return err
+}

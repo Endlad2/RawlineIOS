@@ -31,12 +31,18 @@ PATCHES="$ROOT/third_party/rawlinemobile/scripts"
 "$PY" "$ROOT/go/patches/patch_core_ios.py" "$CORE"
 
 # Native transports, in process (an extension cannot start the child processes Android uses):
-# Rawline's qwdtt/ (qWDTT, WDTT Plus, CSQTT bridges) becomes RawlineCore/carriers/qwdtt; its modules
-# join RawlineCore's go.mod at qwdtt's pinned versions, shared ones keep RawlineCore's.
+# Rawline's qwdtt/ (qWDTT) becomes RawlineCore/carriers/qwdtt, RawlineMobile's Go carriers
+# RawlineCore/carriers/<name>; their modules join RawlineCore's go.mod (go/patches/merge_gomod.py:
+# RawlineCore's own versions stay). go.sum is filled for iOS and for the Linux checks in CI.
+CARRIERS="$ROOT/third_party/rawlinemobile/carriers"
 "$PY" "$ROOT/go/patches/patch_qwdtt_ios.py" "$RAWLINE" "$CORE"
 "$PY" "$ROOT/go/patches/merge_gomod.py" "$RAWLINE/qwdtt/go.mod" "$CORE"
-(cd "$CORE" && GOFLAGS=-mod=mod GOOS=ios GOARCH=arm64 CGO_ENABLED=0 go list -deps \
-  -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0,rlios_core ./carriers/qwdtt > /dev/null)
+"$PY" "$ROOT/go/patches/patch_carriers_ios.py" "$CARRIERS" "$CORE"
+"$PY" "$ROOT/go/patches/merge_gomod.py" "$CARRIERS/sstp/go.mod" "$CORE"
+for os in ios linux; do
+  (cd "$CORE" && GOFLAGS=-mod=mod GOOS=$os GOARCH=arm64 CGO_ENABLED=0 go list -deps \
+    -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0,rlios_core ./carriers/... > /dev/null)
+done
 
 # Same REALITY client overlay as script/build_android.sh.
 (cd "$CORE" && "$PY" ../script/reality_overlay.py --in-place)

@@ -143,3 +143,35 @@ func parseQwdtt(link string) (Profile, error) {
 	name := firstNonEmpty(q.Get("name"), u.Fragment, "qWDTT "+host)
 	return Profile{Name: name, Type: "qwdtt", Carrier: cfg, Native: true}, nil
 }
+
+// parseSstp reads sstp://user:pass@host[:port]?sni=&insecure=1&use_server_dns=1#name (Sstp.kt).
+func parseSstp(link string) (Profile, error) {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil || u.Hostname() == "" || u.User == nil {
+		return Profile{}, errors.New("sstp link needs user:password@host")
+	}
+	port := 443
+	if p := u.Port(); p != "" {
+		if port, err = strconv.Atoi(p); err != nil || port < 1 || port > 65535 {
+			return Profile{}, errors.New("bad port")
+		}
+	}
+	user := strings.TrimSpace(u.User.Username())
+	pass, _ := u.User.Password()
+	if user == "" || pass == "" || strings.ContainsAny(user, "\x00\r\n\t") {
+		return Profile{}, errors.New("sstp link needs user:password@host")
+	}
+	q := u.Query()
+	truthy := func(k string) bool { v := strings.TrimSpace(q.Get(k)); return v == "1" || strings.EqualFold(v, "true") }
+	cfg := map[string]any{
+		"type": "sstp", "backend": "sstp", "server": u.Hostname(), "server_port": port,
+		"username": user, "password": pass, "use_server_dns": truthy("use_server_dns"),
+	}
+	if sni := strings.TrimSpace(q.Get("sni")); sni != "" {
+		cfg["sni"] = sni
+	}
+	if truthy("insecure") {
+		cfg["allow_insecure"] = true
+	}
+	return Profile{Name: firstNonEmpty(u.Fragment, "SSTP "+u.Hostname()), Type: "sstp", Carrier: cfg, Native: true}, nil
+}
