@@ -79,6 +79,7 @@ func (s logSink) Write(level int32, message string) { s.host.WriteLog(level, mes
 // NewTunnel prepares the core inside the extension. basePath holds geo assets and rule sets,
 // workingPath the cache file, tempPath scratch files; all three live in the app group container.
 func NewTunnel(host TunnelHost, basePath, workingPath, tempPath string, debugLog bool) (*Tunnel, error) {
+	SetDataDir(basePath)
 	if host == nil {
 		return nil, errors.New("nil host")
 	}

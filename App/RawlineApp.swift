@@ -1,3 +1,4 @@
+import RawlineCore
 import SwiftUI
 import UserNotifications
 
@@ -6,6 +7,11 @@ struct RawlineApp: App {
     @StateObject private var store = ProfileStore()
     @StateObject private var vpn = VPNController()
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        // Device state of native transports (AIVPN's device key) is shared with the extension.
+        RliosSetDataDir(AppGroup.basePath.path)
+    }
 
     var body: some Scene {
         WindowGroup {

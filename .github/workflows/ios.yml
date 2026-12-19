@@ -115,9 +115,30 @@ jobs:
           path: Frameworks/
           retention-days: 14
 
+  aivpn:
+    name: AivpnCore xcframework (Rust)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: xcframework cache
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: Frameworks/AivpnCore.xcframework
+          key: aivpn-xcframework-${{ hashFiles('scripts/build_aivpn_ios.sh') }}
+      - name: Build AivpnCore.xcframework
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/build_aivpn_ios.sh "$GITHUB_WORKSPACE/Frameworks"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AivpnCore.xcframework
+          path: Frameworks/
+          retention-days: 14
+
   app:
     name: App + PacketTunnel (unsigned)
-    needs: core
+    needs: [core, aivpn]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -125,6 +146,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: RawlineCore.xcframework
+          path: Frameworks/
+      - uses: actions/download-artifact@v8
+        with:
+          name: AivpnCore.xcframework
           path: Frameworks/
       - name: Install XcodeGen
         run: brew install xcodegen

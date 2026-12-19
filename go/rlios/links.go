@@ -48,7 +48,6 @@ var nativeSchemes = map[string]string{
 	"csqtt":    "csqtt",
 	"wdttplus": "wdttplus",
 	"slipnet":  "slipstream",
-	"aivpn":    "aivpn",
 	"phobos":   "phobos",
 }
 
@@ -156,6 +155,8 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseTrustTunnel(link)
 	case "qwdtt":
 		p, err = parseQwdtt(link)
+	case "aivpn":
+		p, err = parseAivpn(link)
 	case "sstp":
 		p, err = parseSstp(link)
 	case "freeturn":

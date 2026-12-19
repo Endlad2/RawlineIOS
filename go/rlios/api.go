@@ -111,3 +111,10 @@ func NewGroupJSON(kind, name, membersJSON string) (string, error) {
 	b, err := json.Marshal(p)
 	return string(b), err
 }
+
+// dataDir keeps transports' device state (AIVPN's device key: JIT enrollment needs the same key on
+// every connect); the app and the extension set it to the app group container.
+var dataDir string
+
+// SetDataDir names the folder (in the app group container) where transports keep device state.
+func SetDataDir(path string) { dataDir = path }

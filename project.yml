@@ -1,5 +1,6 @@
 # XcodeGen spec: `xcodegen generate` writes Rawline.xcodeproj (not committed).
-# Frameworks/RawlineCore.xcframework comes from scripts/build_core_ios.sh (CI artifact).
+# Frameworks/RawlineCore.xcframework comes from scripts/build_core_ios.sh, AivpnCore.xcframework from
+# scripts/build_aivpn_ios.sh (CI artifacts).
 name: Rawline
 options:
   bundleIdPrefix: app.rawline
@@ -30,6 +31,8 @@ targets:
       - target: RawlineTunnel
       - target: RawlineWidget
       - framework: Frameworks/RawlineCore.xcframework
+        embed: false
+      - framework: Frameworks/AivpnCore.xcframework
         embed: false
       - sdk: NetworkExtension.framework
       - sdk: libresolv.tbd
@@ -74,6 +77,8 @@ targets:
         excludes: [TunnelSwitch.swift]
     dependencies:
       - framework: Frameworks/RawlineCore.xcframework
+        embed: false
+      - framework: Frameworks/AivpnCore.xcframework
         embed: false
       - sdk: NetworkExtension.framework
       - sdk: libresolv.tbd

@@ -1,0 +1,102 @@
+package rlios
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// socksDial: CONNECT through a SOCKS5 server with user/password, by hand.
+func socksDial(server, user, pass, target string) (net.Conn, error) {
+	c, err := net.Dial("tcp", server)
+	if err != nil {
+		return nil, err
+	}
+	host, port, _ := net.SplitHostPort(target)
+	n, _ := strconv.Atoi(port)
+	msg := []byte{5, 1, 2, 1, byte(len(user))}
+	msg = append(append(msg, user...), byte(len(pass)))
+	msg = append(msg, pass...)
+	msg = append(append(msg, 5, 1, 0, 3, byte(len(host))), host...)
+	msg = append(msg, byte(n>>8), byte(n))
+	if _, err := c.Write(msg); err != nil {
+		return nil, err
+	}
+	reply := make([]byte, 2+2+10)
+	if _, err := io.ReadFull(c, reply[:4]); err != nil || reply[3] != 0 {
+		c.Close()
+		return nil, io.ErrUnexpectedEOF
+	}
+	if _, err := io.ReadFull(c, reply[4:]); err != nil || reply[5] != 0 {
+		c.Close()
+		return nil, io.ErrUnexpectedEOF
+	}
+	return c, nil
+}
+
+func aivpnLink(t *testing.T, fields map[string]any) string {
+	data, _ := json.Marshal(fields)
+	return "aivpn://" + base64.RawURLEncoding.EncodeToString(data)
+}
+
+func TestAivpnLinks(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	p, err := ParseLink(aivpnLink(t, map[string]any{"s": "vpn.example.com:443", "k": key, "p": key, "i": "10.0.0.2"}))
+	if err != nil || p.Type != "aivpn" || p.Name != "vpn.example.com" || !p.TCPOnly || p.Carrier["mask"] != "auto" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	k, _ := decodeAivpnKey(p.Carrier["key"].(string))
+	if k.Port != 443 || len(k.PSK) != 32 || k.VPNIP != "10.0.0.2" {
+		t.Fatalf("%+v", k)
+	}
+	for _, bad := range []map[string]any{{"s": "vpn.example.com:443"}, {"s": "", "k": key}, {"s": "h:1", "k": key, "p": "zz"}} {
+		if _, err := ParseLink(aivpnLink(t, bad)); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	if _, err := aivpnProfile(map[string]any{"key": aivpnLink(t, map[string]any{"s": "h:1", "k": key}), "mask": "nope"}, ""); err == nil {
+		t.Fatal("unknown mask accepted")
+	}
+}
+
+func TestServeSOCKS(t *testing.T) {
+	echo, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer echo.Close()
+	go func() {
+		for {
+			c, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(c, c); c.Close() }()
+		}
+	}()
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var d net.Dialer
+	go serveSOCKS(ctx, l, "u", "p", d.DialContext)
+	for _, password := range []string{"p", "x"} {
+		c, err := socksDial(l.Addr().String(), "u", password, echo.Addr().String())
+		if password == "x" {
+			if err == nil {
+				t.Fatal("wrong password accepted")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = c.Write([]byte("hello"))
+		buf := make([]byte, 5)
+		if _, err := io.ReadFull(c, buf); err != nil || !strings.EqualFold(string(buf), "hello") {
+			t.Fatalf("%q %v", buf, err)
+		}
+		c.Close()
+	}
+}
