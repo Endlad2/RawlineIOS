@@ -16,6 +16,7 @@ struct MobileHomeView: View {
 
     @StateObject private var stats = StatsModel()
     @ObservedObject private var routes = RouteProfileStore.shared
+    @ObservedObject private var layout = MobileHomeLayout.shared
     @State private var path = NavigationPath()
     @State private var memory: TunnelMemory?
     @State private var transports: [TransportState] = []
@@ -54,28 +55,36 @@ struct MobileHomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             MobileScreen {
-                ScrollView {
+                // RawlineMobile's MobileHomeLayout: the corner buttons, the group picker and the connect control
+                // stand above the list (scrolling with it or not) or at the bottom of the screen.
+                VStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        topBar.padding(.top, 8)
-                        groupBar.padding(.top, 14)
-                        orb
-                        connectionLine
-                        groupHeader
-                        rows
-                        if let error = vpn.lastError {
-                            Text(error).font(.geologica(13)).foregroundStyle(palette.bad).multilineTextAlignment(.center)
-                                .padding(.horizontal, 24).padding(.top, 12)
-                        }
-                        ForEach(transports, id: \.self) { state in
-                            Text(state.text).font(.geologica(12)).monospacedDigit()
-                                .foregroundStyle(state.error.isEmpty ? palette.muted : palette.bad)
-                        }
-                        if let memory { Text(memory.text).font(.geologica(12)).monospacedDigit().foregroundStyle(palette.muted).padding(.top, 4) }
-                        Spacer(minLength: 40)
+                        if !layout.scrolls("tiles") { tilesPart }
+                        if !layout.chipBottom, !layout.chipHidden, !layout.scrolls("chip") { chipPart }
+                        if !layout.controlBottom, !layout.scrolls("control") { controlPart }
                     }
                     .padding(.horizontal, 16)
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            if layout.scrolls("tiles") { tilesPart }
+                            if !layout.chipBottom, !layout.chipHidden, layout.scrolls("chip") { chipPart }
+                            if !layout.controlBottom, layout.scrolls("control") { controlPart }
+                            groupHeader
+                            rows
+                            diagnostics
+                            Spacer(minLength: 40)
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
+                    if layout.controlBottom || (layout.chipBottom && !layout.chipHidden) {
+                        VStack(spacing: 0) {
+                            if layout.controlBottom { controlPart }
+                            if layout.chipBottom, !layout.chipHidden { chipPart.padding(.bottom, 8) }
+                        }
+                        .padding(.horizontal, 16)
+                    }
                 }
-                .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { route in
@@ -126,6 +135,24 @@ struct MobileHomeView: View {
         }
     }
 
+    // MARK: parts
+
+    private var tilesPart: some View { topBar.padding(.top, 8) }
+    private var chipPart: some View { groupBar.padding(.top, 14) }
+    private var controlPart: some View { VStack(spacing: 0) { orb; connectionLine } }
+
+    @ViewBuilder private var diagnostics: some View {
+        if let error = vpn.lastError {
+            Text(error).font(.geologica(13)).foregroundStyle(palette.bad).multilineTextAlignment(.center)
+                .padding(.horizontal, 24).padding(.top, 12)
+        }
+        ForEach(transports, id: \.self) { state in
+            Text(state.text).font(.geologica(12)).monospacedDigit()
+                .foregroundStyle(state.error.isEmpty ? palette.muted : palette.bad)
+        }
+        if let memory { Text(memory.text).font(.geologica(12)).monospacedDigit().foregroundStyle(palette.muted).padding(.top, 4) }
+    }
+
     // MARK: top
 
     private var topBar: some View {
@@ -140,12 +167,12 @@ struct MobileHomeView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 22, weight: .semibold)).foregroundStyle(palette.text)
-                    .frame(width: 62, height: 62).glass(31)
+                    .frame(width: layout.tile, height: layout.tile).glass(layout.tile / 2)
             }
             Spacer()
             Text("Rawline").font(.geologica(22, .bold))
             Spacer()
-            GlassIconButton(symbol: "gearshape", symbolSize: 26) { go(.settings) }
+            GlassIconButton(symbol: "gearshape", size: layout.tile, symbolSize: layout.compactTiles ? 22 : 26) { go(.settings) }
         }
     }
 
@@ -158,13 +185,13 @@ struct MobileHomeView: View {
                     Image(systemName: "chevron.down").font(.system(size: 18)).foregroundStyle(palette.text)
                 }
                 .padding(.horizontal, 18)
-                .frame(height: 62)
-                .glass(31)
+                .frame(height: layout.tile)
+                .glass(layout.tile / 2)
             }
             .buttonStyle(PressScale())
             Menu { addMenu } label: {
                 Image(systemName: "plus").font(.system(size: 26, weight: .light)).foregroundStyle(palette.text)
-                    .frame(width: 62, height: 62).glass(31)
+                    .frame(width: layout.tile, height: layout.tile).glass(layout.tile / 2)
             }
         }
     }
@@ -238,12 +265,12 @@ struct MobileHomeView: View {
     private var orb: some View {
         VStack(spacing: 6) {
             Button(action: toggle) {
-                OrbView(connected: connected, connecting: connecting).frame(width: 240, height: 240)
+                OrbView(connected: connected, connecting: connecting).frame(width: layout.orbSize, height: layout.orbSize)
             }
             .buttonStyle(PressScale())
             .disabled(store.selected == nil || store.selected?.supported == false)
             .padding(.top, 10)
-            .padding(.bottom, -38)
+            .padding(.bottom, -layout.orbSize * 0.16)
             Text(connected ? String(localized: "Подключено") : connecting ? vpn.status.title : String(localized: "Нажмите, чтобы подключиться"))
                 .font(.geologica(16)).foregroundStyle(palette.muted)
             if connected, let since = vpn.connectedDate {
@@ -310,6 +337,15 @@ struct MobileHomeView: View {
                 }
                 .padding(.leading, 18)
                 Spacer()
+                if layout.chipHidden {
+                    // The group picker is off the screen: its two buttons sit with the list (as on Android).
+                    OutlineIconButton(symbol: "list.bullet") { groupMenu = true }
+                    Menu { addMenu } label: {
+                        Image(systemName: "plus").font(.system(size: 20)).foregroundStyle(palette.text)
+                            .frame(width: 46, height: 46)
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.outline, lineWidth: 1))
+                    }
+                }
                 if let subscription {
                     OutlineIconButton(symbol: "arrow.triangle.2.circlepath") { Task { await store.update(subscription) } }
                 }

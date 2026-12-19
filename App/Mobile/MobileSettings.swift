@@ -261,6 +261,9 @@ struct AppearanceView: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             }.mobileRow()
+            Section {
+                NavigationLink { MobileLayoutEditorView() } label: { Label("Раскладка главного экрана", systemImage: "rectangle.3.group") }
+            }.mobileRow()
         }
         .mobileForm()
         .navigationTitle("Оформление")
