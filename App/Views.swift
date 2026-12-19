@@ -446,7 +446,15 @@ struct ProfileEditorView: View {
             Form {
                 Section("Название") {
                     TextField("Мой сервер", text: $name)
+                    if original == nil {
+                        Menu("Шаблон: тип сервера") {
+                            ForEach(ProfileFormFields.templates, id: \.0) { template in
+                                Button(template.0) { text = ProfileFormFields.pretty(template.1) }
+                            }
+                        }
+                    }
                 }
+                ProfileFormFields(text: $text)
                 Section {
                     TextEditor(text: $text)
                         .font(.system(.footnote, design: .monospaced))
