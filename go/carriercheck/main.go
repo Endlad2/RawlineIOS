@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"RawlineCore/carriers/freeturn"
 	"RawlineCore/carriers/qwdtt"
 	"RawlineCore/carriers/sstp"
 )
@@ -70,6 +71,17 @@ func main() {
 			fail = true
 		} else {
 			fmt.Printf("ok   sstp: %v\n", err)
+		}
+	}
+	for _, cfg := range []map[string]any{
+		{"socks": "0.0.0.0:1", "socks_user": "u", "socks_pass": "p", "core": map[string]any{}},
+		{"socks": "127.0.0.1:1", "socks_user": "u", "socks_pass": "p", "core": map[string]any{"unknown": 1}},
+	} {
+		if err := run(freeturn.Run, "--rawline-config", cfg); err == nil {
+			fmt.Printf("FAIL freeturn %v: accepted\n", cfg)
+			fail = true
+		} else {
+			fmt.Printf("ok   freeturn: %v\n", err)
 		}
 	}
 	if fail {

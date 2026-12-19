@@ -176,6 +176,10 @@ func main() {
 			rlios.RegisterCarrier("sstp", func() rlios.Carrier { return linkedCarrier{} })
 			return rlios.ParseLink("sstp://u:p@vpn.example.com?sni=a.example.com#s")
 		},
+		"freeturn": func() (rlios.Profile, error) {
+			rlios.RegisterCarrier("freeturn", func() rlios.Carrier { return linkedCarrier{} })
+			return rlios.ParseLink("freeturn://" + base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"provider":"direct","peer":"198.51.100.4:56000","mode":"tcp"}`)))
+		},
 		"openvpn": func() (rlios.Profile, error) {
 			profiles, err := rlios.ParseText(ovpnSample())
 			if err != nil {

@@ -54,9 +54,15 @@ def copy_tree(src: Path, dst: Path, pkg: str, renames: dict, keep=lambda rel: Tr
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir(parents=True)
-    for path in sorted(src.rglob("*.go")):
+    for path in sorted(src.rglob("*")):
         rel = path.relative_to(src)
-        if path.name.endswith("_test.go") or not keep(rel):
+        if not path.is_file() or path.name.endswith("_test.go") or not keep(rel) or "testdata" in rel.parts:
+            continue
+        if path.suffix != ".go":
+            # go:embed assets of the packages below the root.
+            if len(rel.parts) > 1:
+                (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dst / rel)
             continue
         s = path.read_text(encoding="utf-8")
         for old, new in renames.items():
@@ -92,7 +98,7 @@ import (
 var (
 \trunMu    sync.Mutex
 \trlStdin  io.Reader = strings.NewReader("")
-\trlStdout io.Writer = io.Discard
+\trlStdout          = &rlWriter{io.Discard}
 \trlExitCh = make(chan int, 1)
 )
 
@@ -115,6 +121,13 @@ func rlFatalf(format string, v ...any) {
 \trlExit(1)
 }
 
+// rlWriter stands in for os.Stdout / os.Stderr.
+type rlWriter struct{ w io.Writer }
+
+func (w *rlWriter) Write(p []byte) (int, error)       { return w.w.Write(p) }
+func (w *rlWriter) WriteString(s string) (int, error) { return io.WriteString(w.w, s) }
+func (w *rlWriter) Sync() error                       { return nil }
+
 func rlPrint(a ...any) (int, error)                 { return fmt.Fprint(rlStdout, a...) }
 func rlPrintf(format string, a ...any) (int, error) { return fmt.Fprintf(rlStdout, format, a...) }
 func rlPrintln(a ...any) (int, error)               { return fmt.Fprintln(rlStdout, a...) }
@@ -130,7 +143,7 @@ func Run(args []string, stdin io.Reader, stdout io.Writer) error {
 \tif stdout == nil {
 \t\tstdout = io.Discard
 \t}
-\trlStdin, rlStdout = stdin, stdout
+\trlStdin, rlStdout = stdin, &rlWriter{stdout}
 \tlog.SetOutput(stdout)
 \tos.Args = append([]string{"PKG"}, args...)
 \tflag.CommandLine = flag.NewFlagSet("PKG", flag.ContinueOnError)

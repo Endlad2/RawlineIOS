@@ -2,6 +2,8 @@ package rlios
 
 import (
 	"context"
+	"encoding/base64"
+	"strings"
 	"testing"
 )
 
@@ -73,6 +75,21 @@ func TestQwdttLink(t *testing.T) {
 	if err != nil || s.Type != "sstp" || s.Name != "Work" || s.Carrier["username"] != "vpn@corp" ||
 		s.Carrier["password"] != "p:ss" || s.Carrier["server_port"] != 8443 || s.Carrier["allow_insecure"] != true {
 		t.Fatalf("sstp %v %+v", err, s)
+	}
+	RegisterCarrier("freeturn", func() Carrier { return fakeCarrier{} })
+	ft := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"provider":"direct","peer":"198.51.100.4:56000","transport":"udp","mode":"udp","obf":"rtpopus3","key":"` +
+		strings.Repeat("ab", 32) + `","wg":"[Interface]\nPrivateKey = x","name":"FT"}`))
+	f, err := ParseLink("freeturn://" + ft)
+	if err != nil || !f.Supported || f.Name != "FT" {
+		t.Fatalf("freeturn %v %+v", err, f)
+	}
+	core := f.Carrier["core"].(map[string]any)
+	if core["peer"] != "198.51.100.4:56000" || core["tunnel"].(map[string]any)["mode"] != "awg" || core["turn"].(map[string]any)["n"] != 1 {
+		t.Fatalf("freeturn core %v", core)
+	}
+	vk := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"peer":"198.51.100.4:56000","vk":"abc"}`))
+	if f, _ := ParseLink("freeturn://" + vk); f.Supported || f.Note == "" {
+		t.Fatalf("freeturn VK without an account: %+v", f)
 	}
 	if _, err := ParseLink("qwdtt:config?peer=1.2.3.4&pass=x&hashes=a"); err != nil {
 		t.Fatalf("qwdtt:config form: %v", err)

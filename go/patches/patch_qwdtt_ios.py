@@ -28,6 +28,8 @@ def keep(rel: Path) -> bool:
 
 
 def edit(rel: Path, s: str) -> str:
+    # FreeTurn pins pion/turn v5.1 (transport/v5); one build has one pion/turn, so qWDTT moves along.
+    s = s.replace('"github.com/pion/transport/v4', '"github.com/pion/transport/v5')
     if rel.name in ("captcha_desktop.go", "captcha_auto.go", "captcha_wdttplus.go"):
         # They drive a desktop Chrome through chromedp: nothing to drive on iOS.
         assert not s.startswith("//go:build"), rel.name + " gained build tags"

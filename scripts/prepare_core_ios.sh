@@ -39,6 +39,18 @@ CARRIERS="$ROOT/third_party/rawlinemobile/carriers"
 "$PY" "$ROOT/go/patches/merge_gomod.py" "$RAWLINE/qwdtt/go.mod" "$CORE"
 "$PY" "$ROOT/go/patches/patch_carriers_ios.py" "$CARRIERS" "$CORE"
 "$PY" "$ROOT/go/patches/merge_gomod.py" "$CARRIERS/sstp/go.mod" "$CORE"
+# FreeTurn: free-turn-proxy at the commit RawlineMobile's scripts/build_freeturn.sh pins.
+FREETURN=f254ba7ba83985fd30452254fc314df9b096dac9
+FT_SRC="$RAWLINE/.rlios-src/free-turn-proxy"
+if [ "$(git -C "$FT_SRC" rev-parse HEAD 2>/dev/null)" != "$FREETURN" ]; then
+  rm -rf "$FT_SRC"
+  git init -q "$FT_SRC"
+  git -C "$FT_SRC" fetch -q --depth=1 https://github.com/hackdiaz-dev/free-turn-proxy.git "$FREETURN"
+  git -C "$FT_SRC" checkout -q FETCH_HEAD
+fi
+test "$(git -C "$FT_SRC" rev-parse HEAD)" = "$FREETURN"
+"$PY" "$ROOT/go/patches/patch_freeturn_ios.py" "$FT_SRC" "$CARRIERS" "$CORE"
+"$PY" "$ROOT/go/patches/merge_gomod.py" "$FT_SRC/go.mod" "$CORE"
 for os in ios linux; do
   (cd "$CORE" && GOFLAGS=-mod=mod GOOS=$os GOARCH=arm64 CGO_ENABLED=0 go list -deps \
     -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0,rlios_core ./carriers/... > /dev/null)

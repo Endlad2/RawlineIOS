@@ -2,6 +2,8 @@ package rlios
 
 import (
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -174,4 +176,137 @@ func parseSstp(link string) (Profile, error) {
 		cfg["allow_insecure"] = true
 	}
 	return Profile{Name: firstNonEmpty(u.Fragment, "SSTP "+u.Hostname()), Type: "sstp", Carrier: cfg, Native: true}, nil
+}
+
+var freeturnObf = map[string]bool{"none": true, "rtpopus": true, "rtpopus2": true, "rtpopus3": true}
+
+// freeturnCallLinks reads call links or bare codes, one per line or comma (Freeturn.callLinks).
+func freeturnCallLinks(text string) []any {
+	var out []any
+	seen := map[string]bool{}
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == ',' }) {
+		code := strings.TrimSpace(part)
+		if i := strings.LastIndex(code, "join/"); i >= 0 {
+			code = code[i+5:]
+		}
+		if i := strings.IndexAny(code, "?#"); i >= 0 {
+			code = code[:i]
+		}
+		code = strings.TrimRight(code, "/")
+		if code != "" && !strings.ContainsAny(code, " \t\r") && !seen[code] {
+			seen[code] = true
+			out = append(out, "https://vk.com/call/join/"+code)
+		}
+	}
+	return out
+}
+
+// parseFreeturn reads the original app's freeturn://<base64url JSON> link (Freeturn.parseFromLink) into
+// the client config privateConfig() writes: free-turn-proxy's config.ClientJSON under "core".
+func parseFreeturn(link string) (Profile, error) {
+	raw := strings.TrimSpace(link)[len("freeturn://"):]
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(raw, "="))
+	if err != nil {
+		return Profile{}, errors.New("freeturn link is not base64url JSON")
+	}
+	var p map[string]any
+	if err := json.Unmarshal(data, &p); err != nil || num(p["v"]) != 1 {
+		return Profile{}, errors.New("unsupported freeturn link")
+	}
+	str := func(k, def string) string {
+		if v, ok := p[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		return def
+	}
+	host, portText, err := net.SplitHostPort(str("peer", ""))
+	if err != nil {
+		host, portText = strings.Trim(str("peer", ""), "[]"), "56000"
+	}
+	port, _ := strconv.Atoi(portText)
+	if host == "" || port < 1 || port > 65535 {
+		return Profile{}, errors.New("bad peer")
+	}
+	provider, transport, mode := str("provider", "vk"), str("transport", "tcp"), str("mode", "udp")
+	obf, dnsMode := str("obf", "none"), str("dns", "auto")
+	key := str("key", "")
+	if (provider != "vk" && provider != "direct") || (transport != "tcp" && transport != "udp") ||
+		(mode != "udp" && mode != "tcp") || !freeturnObf[obf] || (dnsMode != "auto" && dnsMode != "plain" && dnsMode != "doh") {
+		return Profile{}, errors.New("unsupported freeturn options")
+	}
+	if obf != "none" && len(key) != 64 {
+		return Profile{}, errors.New("obfuscation key must be 64 hex digits")
+	}
+	threads, spc := 12, 12
+	if n := int(num(p["n"])); n > 0 && n <= 256 {
+		threads = n
+	}
+	if n := int(num(p["spc"])); n > 0 && n <= 256 {
+		spc = n
+	}
+	if provider == "direct" {
+		threads = 1
+	}
+	wg := str("wg", "")
+	if wg != "" && !strings.Contains(strings.ToLower(wg), "[interface]") {
+		return Profile{}, errors.New("bad WireGuard config")
+	}
+	links := freeturnCallLinks(str("vk", ""))
+	if len(links) == 0 {
+		links = []any{""}
+	}
+	var servers []any
+	for _, s := range strings.Split(str("dnss", ""), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			servers = append(servers, s)
+		}
+	}
+	if servers == nil {
+		servers = []any{}
+	}
+	timing := 0
+	if obf != "none" {
+		timing = int(num(p["timing"]))
+	} else {
+		key = ""
+	}
+	tunnel := mode == "udp" && wg != ""
+	tunnelMode, tunnelConfig := "none", ""
+	if tunnel {
+		tunnelMode, tunnelConfig = "awg", wg
+	}
+	proxy := map[string]any{"mode": mode}
+	if mode == "tcp" && p["bond"] == true {
+		proxy["bond"] = true
+	}
+	core := map[string]any{
+		"peer": net.JoinHostPort(host, strconv.Itoa(port)), "clientId": str("cid", ""), "subUrl": "", "provider": provider, "routes": false,
+		"turn":   map[string]any{"n": threads, "transport": transport, "host": "", "port": ""},
+		"proxy":  proxy,
+		"vk":     map[string]any{"links": links, "streamsPerCred": spc, "platform": "mobile"},
+		"obf":    map[string]any{"profile": obf, "key": key, "timingMs": timing},
+		"dns":    map[string]any{"mode": dnsMode, "servers": servers},
+		"log":    map[string]any{"debug": false},
+		"tunnel": map[string]any{"mode": tunnelMode, "config": tunnelConfig, "mtu": 1280},
+	}
+	if kcp, ok := p["kcp"].(map[string]any); ok && mode == "tcp" {
+		core["kcp"] = kcp
+	}
+	prof := Profile{Name: str("name", "FreeTurn "+host), Type: "freeturn", Carrier: map[string]any{"core": core, "vk_token": ""}, Native: true}
+	if provider == "vk" {
+		// FreeTurn 5 joins VK calls only from a signed-in account (RawlineMobile's account lab), not yet on iOS.
+		prof.Note = "VK mode needs a linked VK account (account lab): not yet on iOS; Direct mode works"
+		prof.needsAccount = true
+	}
+	return prof, nil
+}
+
+func num(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	}
+	return 0
 }

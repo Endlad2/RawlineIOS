@@ -32,6 +32,8 @@ type Profile struct {
 	Members []Profile `json:"members,omitempty"`
 	// Carrier is a native transport's bridge config (Type names the transport); see carrier.go.
 	Carrier map[string]any `json:"carrier,omitempty"`
+
+	needsAccount bool
 }
 
 // Schemes RawlineMobile imports that run through a native client process on Android. On iOS each
@@ -41,7 +43,6 @@ var nativeSchemes = map[string]string{
 	"csqtt":     "csqtt",
 	"wdttplus":  "wdttplus",
 	"wdtt":      "wdttplus",
-	"freeturn":  "freeturn",
 	"olcrtc":    "olcrtc",
 	"openflux":  "openflux",
 	"slipnet":   "slipstream",
@@ -158,6 +159,8 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseQwdtt(link)
 	case "sstp":
 		p, err = parseSstp(link)
+	case "freeturn":
+		p, err = parseFreeturn(link)
 	case "dnst":
 		p, err = parseDnst(link)
 	case "masque":
@@ -180,6 +183,8 @@ func ParseLink(link string) (Profile, error) {
 	if p.Carrier != nil && !carrierLinked(p.Type) {
 		p.Supported = false
 		p.Note = "native transport: not linked into this build"
+	} else if p.needsAccount {
+		p.Supported = false
 	}
 	if p.Name == "" {
 		if p.Outbound != nil {
