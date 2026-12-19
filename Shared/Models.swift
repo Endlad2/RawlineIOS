@@ -120,6 +120,11 @@ struct VPNSettings: Codable, Equatable {
     var dashboardPath: String?
     /// Subscription requests send this device's HWID headers (x-hwid, x-device-os, …) like Happ.
     var subscriptionHWID = false
+    /// A SOCKS5/HTTP proxy for the local network (rlios.Settings.LANShare).
+    var lanShare = false
+    var lanPort = 2080
+    var lanUser = ""
+    var lanPass = ""
 
     enum CodingKeys: String, CodingKey {
         case logLevel = "log_level", remoteDNS = "remote_dns", directDNS = "direct_dns", mtu, ipv6
@@ -128,6 +133,7 @@ struct VPNSettings: Codable, Equatable {
         case directRU = "direct_ru", ruleSets = "rule_sets"
         case stats, dashboard, apiSecret = "api_secret", dashboardPath = "dashboard_path"
         case subscriptionHWID = "subscription_hwid"
+        case lanShare = "lan_share", lanPort = "lan_port", lanUser = "lan_user", lanPass = "lan_pass"
     }
 
     init() {}
@@ -151,6 +157,10 @@ struct VPNSettings: Codable, Equatable {
         dashboard = try c.decodeIfPresent(Bool.self, forKey: .dashboard) ?? false
         apiSecret = try c.decodeIfPresent(String.self, forKey: .apiSecret) ?? d.apiSecret
         subscriptionHWID = try c.decodeIfPresent(Bool.self, forKey: .subscriptionHWID) ?? false
+        lanShare = try c.decodeIfPresent(Bool.self, forKey: .lanShare) ?? false
+        lanPort = try c.decodeIfPresent(Int.self, forKey: .lanPort) ?? d.lanPort
+        lanUser = try c.decodeIfPresent(String.self, forKey: .lanUser) ?? ""
+        lanPass = try c.decodeIfPresent(String.self, forKey: .lanPass) ?? ""
     }
 
     static func load() -> VPNSettings {

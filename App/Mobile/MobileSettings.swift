@@ -102,6 +102,26 @@ struct TunSettingsView: View {
                     ForEach([1280, 1400, 1500, 4064, 9000], id: \.self) { Text("\($0)").tag($0) }
                 }
             }.mobileRow()
+            Section {
+                Toggle("Прокси для локальной сети", isOn: $store.settings.lanShare)
+                if store.settings.lanShare {
+                    LabeledContent("Порт") {
+                        TextField("2080", value: $store.settings.lanPort, format: .number.grouping(.never))
+                            .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                    }
+                    TextField("Логин (необязательно)", text: $store.settings.lanUser)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Пароль", text: $store.settings.lanPass)
+                    ForEach(LocalAddresses.current(), id: \.self) { address in
+                        LabeledContent(address.name, value: "\(address.ip):\(store.settings.lanPort)")
+                            .textSelection(.enabled)
+                    }
+                }
+            } header: {
+                Text("Раздача в локальную сеть")
+            } footer: {
+                Text("SOCKS5 и HTTP на одном порту для других устройств в этой Wi-Fi или на точке доступа iPhone: укажите адрес ниже в настройках прокси устройства. Без логина и пароля прокси открыт всем в сети. Включается при следующем подключении.")
+            }.mobileRow()
         }
         .mobileForm()
         .navigationTitle("TUN и прокси")
@@ -337,5 +357,32 @@ struct MobileSubscriptionsView: View {
         var parts = [String(localized: "Серверов: \(count)")]
         if let updated = sub.updated { parts.append(updated.formatted(date: .numeric, time: .shortened)) }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// This device's IPv4 addresses on Wi-Fi (en0) and its hotspot (bridge100), for the LAN proxy.
+enum LocalAddresses {
+    struct Address: Hashable {
+        let name: String
+        let ip: String
+    }
+
+    static func current() -> [Address] {
+        var out: [Address] = []
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return out }
+        defer { freeifaddrs(list) }
+        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let entry = pointer.pointee
+            guard let addr = entry.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let name = String(cString: entry.ifa_name)
+            let label: String
+            if name == "en0" { label = String(localized: "Wi-Fi") } else if name.hasPrefix("bridge") { label = String(localized: "Точка доступа") } else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                out.append(Address(name: label, ip: String(cString: host)))
+            }
+        }
+        return out
     }
 }

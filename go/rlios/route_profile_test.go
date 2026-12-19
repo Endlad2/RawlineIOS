@@ -63,3 +63,16 @@ func TestRouteTester(t *testing.T) {
 		t.Fatal("rule-set step not reported")
 	}
 }
+
+func TestLANInbound(t *testing.T) {
+	in, err := lanInbound(Settings{LANShare: true, LANUser: "u", LANPass: "p"})
+	if err != nil || in["listen_port"] != DefaultLANPort || in["listen"] != "0.0.0.0" || in["users"] == nil {
+		t.Fatalf("%v %v", in, err)
+	}
+	if in, _ := lanInbound(Settings{}); in != nil {
+		t.Fatal("off but served")
+	}
+	if _, err := lanInbound(Settings{LANShare: true, LANPort: 80}); err == nil {
+		t.Fatal("privileged port taken")
+	}
+}

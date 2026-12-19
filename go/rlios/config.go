@@ -48,6 +48,35 @@ type Settings struct {
 	// DashboardPath, when set, serves the sing-box dashboard the app unpacked there through the core's api
 	// service (RawlineMobile's SingBoxDashboard).
 	DashboardPath string `json:"dashboard_path,omitempty"`
+	// LANShare serves a mixed (SOCKS5 + HTTP) proxy to the local network on LANPort, as RawlineMobile's
+	// "allow LAN access": other devices on the same Wi-Fi or this iPhone's hotspot point their proxy setting
+	// at it. LANUser/LANPass, when both set, require a login.
+	LANShare bool   `json:"lan_share,omitempty"`
+	LANPort  int    `json:"lan_port,omitempty"`
+	LANUser  string `json:"lan_user,omitempty"`
+	LANPass  string `json:"lan_pass,omitempty"`
+}
+
+// DefaultLANPort is the LAN proxy's port when none is set.
+const DefaultLANPort = 2080
+
+// lanInbound is the LAN proxy's inbound, nil when sharing is off.
+func lanInbound(settings Settings) (map[string]any, error) {
+	if !settings.LANShare {
+		return nil, nil
+	}
+	port := settings.LANPort
+	if port == 0 {
+		port = DefaultLANPort
+	}
+	if port < 1024 || port > 65535 || port == StatsAPIPort || port == DashboardAPIPort {
+		return nil, fmt.Errorf("LAN proxy port %d: use 1024-65535", port)
+	}
+	in := map[string]any{"type": "mixed", "tag": "lan-in", "listen": "0.0.0.0", "listen_port": port}
+	if settings.LANUser != "" && settings.LANPass != "" {
+		in["users"] = []any{map[string]any{"username": settings.LANUser, "password": settings.LANPass}}
+	}
+	return in, nil
 }
 
 // Loopback ports of the clash API and the dashboard's api service.
@@ -312,6 +341,14 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	if settings.MTU > 0 {
 		tun["mtu"] = settings.MTU
 	}
+	inbounds := []any{tun}
+	lan, err := lanInbound(settings)
+	if err != nil {
+		return RunConfig{}, err
+	}
+	if lan != nil {
+		inbounds = append(inbounds, lan)
+	}
 	config := map[string]any{
 		"log": map[string]any{"level": settings.LogLevel, "timestamp": true},
 		"dns": map[string]any{
@@ -320,7 +357,7 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 			"final":    tagDNSRemote,
 			"strategy": strategy,
 		},
-		"inbounds":  []any{tun},
+		"inbounds":  inbounds,
 		"outbounds": append(set.outbounds, map[string]any{"type": "direct", "tag": tagDirect}),
 		"route": map[string]any{
 			"rules":                   rules,
