@@ -3,6 +3,7 @@ package rlios
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,12 +98,54 @@ var vkCaptchaDomains = []string{"vk.com", "vk.ru", "vk.me", "vkontakte.ru", "vku
 	"vk-cdn.net", "vkuseraudio.net", "mycdn.me", "okcdn.ru",
 	"yandex.ru", "yandex.net", "yandex.com", "ya.ru", "yastatic.net", "yandexcloud.net"}
 
+var maxGroupRe = regexp.MustCompile(`^-?[0-9]{1,64}$`)
+
 // bindAccount gives a transport that runs on the bound VK account its token: MRTT and qWDTT read
 // turn_account, FreeTurn reads vk_token (as RawlineMobile's launch configs carry them).
-func bindAccount(spec *CarrierSpec, vk *VKAccount) error {
+func bindAccount(spec *CarrierSpec, settings Settings) error {
 	if spec.Account == "" {
 		return nil
 	}
+	if spec.Account == "teams" {
+		// VK Teams guest calls: TURN without an account or hashes (RawlineMobile's CarrierPlan "teams").
+		delete(spec.Config, "turn_account")
+		switch spec.Kind {
+		case "mrtt":
+			delete(spec.Config, "binding")
+			spec.Config["teams"] = true
+		case "qwdtt", "wdttplus":
+			spec.Config["vk_auth"], spec.Config["hashes"] = "teams", []any{}
+		case "freeturn":
+			spec.Config["teams"], spec.Config["vk_token"] = true, ""
+			if core, ok := spec.Config["core"].(map[string]any); ok {
+				if vk, ok := core["vk"].(map[string]any); ok {
+					if links, _ := vk["links"].([]any); len(links) == 0 || links[0] == "" {
+						vk["links"] = []any{"https://vk.com/call/join/vkteams"}
+					}
+				}
+			}
+		default:
+			return fmt.Errorf("%s: VK Teams is not supported", spec.Kind)
+		}
+		return nil
+	}
+	if spec.Account == "max" {
+		m := settings.MAXAccount
+		if spec.Kind != "mrtt" {
+			return fmt.Errorf("%s: a MAX account is not supported", spec.Kind)
+		}
+		if m == nil || len(m.Token) < 32 || !maxGroupRe.MatchString(m.Group) || len(m.DeviceID) < 4 ||
+			strings.ContainsAny(m.Token+m.DeviceID, " \t\r\n|") {
+			return fmt.Errorf("%s: привяжите аккаунт MAX (Настройки → Аккаунт MAX)", spec.Kind)
+		}
+		account := map[string]any{"provider": "max", "token": m.Token, "device_id": m.DeviceID, "group_id": m.Group}
+		if len(m.UserAgent) > 0 {
+			account["user_agent"] = m.UserAgent
+		}
+		spec.Config["turn_account"] = account
+		return nil
+	}
+	vk := settings.VKAccount
 	if spec.Account != "vk" {
 		return fmt.Errorf("%s: account %q is not supported", spec.Kind, spec.Account)
 	}

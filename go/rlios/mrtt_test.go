@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -74,5 +75,59 @@ func TestBindVKAccount(t *testing.T) {
 	acct := run.Carriers[0].Config["turn_account"].(map[string]any)
 	if acct["token"] != "tok" || acct["provider"] != "vk" {
 		t.Fatalf("turn_account %v", acct)
+	}
+}
+
+func TestMAXAccountBinding(t *testing.T) {
+	spec := CarrierSpec{Kind: "mrtt", Account: "max", Config: map[string]any{}}
+	if err := bindAccount(&spec, Settings{}); err == nil {
+		t.Fatal("no MAX account accepted")
+	}
+	m := &MAXAccount{Token: strings.Repeat("t", 40), Group: "-123456", DeviceID: "dev-1", UserAgent: map[string]any{"deviceType": "WEB"}}
+	if err := bindAccount(&spec, Settings{MAXAccount: m}); err != nil {
+		t.Fatal(err)
+	}
+	acct := spec.Config["turn_account"].(map[string]any)
+	if acct["provider"] != "max" || acct["group_id"] != "-123456" || acct["user_agent"].(map[string]any)["deviceType"] != "WEB" {
+		t.Fatal(acct)
+	}
+	other := CarrierSpec{Kind: "qwdtt", Account: "max", Config: map[string]any{}}
+	if bindAccount(&other, Settings{MAXAccount: m}) == nil {
+		t.Fatal("MAX for qWDTT accepted")
+	}
+}
+
+func TestTeamsBinding(t *testing.T) {
+	mrtt := CarrierSpec{Kind: "mrtt", Account: "teams", Config: map[string]any{"binding": map[string]any{}, "turn_account": map[string]any{}}}
+	if err := bindAccount(&mrtt, Settings{}); err != nil || mrtt.Config["teams"] != true || mrtt.Config["binding"] != nil || mrtt.Config["turn_account"] != nil {
+		t.Fatal(mrtt.Config, err)
+	}
+	q := CarrierSpec{Kind: "qwdtt", Account: "teams", Config: map[string]any{"hashes": []any{"x"}}}
+	if err := bindAccount(&q, Settings{}); err != nil || q.Config["vk_auth"] != "teams" || len(q.Config["hashes"].([]any)) != 0 {
+		t.Fatal(q.Config, err)
+	}
+	f := CarrierSpec{Kind: "freeturn", Account: "teams", Config: map[string]any{"vk_token": "t", "core": map[string]any{"vk": map[string]any{"links": []any{}}}}}
+	if err := bindAccount(&f, Settings{}); err != nil || f.Config["vk_token"] != "" ||
+		f.Config["core"].(map[string]any)["vk"].(map[string]any)["links"].([]any)[0] != "https://vk.com/call/join/vkteams" {
+		t.Fatal(f.Config, err)
+	}
+	if bindAccount(&CarrierSpec{Kind: "aivpn", Account: "teams", Config: map[string]any{}}, Settings{}) == nil {
+		t.Fatal("teams for aivpn accepted")
+	}
+}
+
+func TestHashCheckLines(t *testing.T) {
+	hashes := []string{"abcdefgh12", "zyxwvuts98"}
+	if i, _, _, fin, ok := hashCheckLine("HASH_CHECK_START|2|zyxwvuts98\n", hashes); !ok || i != 1 || fin {
+		t.Fatal("start")
+	}
+	if _, st, msg, fin, ok := hashCheckLine("HASH_CHECK|1|abcdefgh12|full|https://vk.com/call/x", hashes); !ok || st != "full" || !fin || strings.Contains(msg, "vk.com") {
+		t.Fatal("result", msg)
+	}
+	if _, _, _, _, ok := hashCheckLine("HASH_CHECK|1|other|ok|", hashes); ok {
+		t.Fatal("foreign hash accepted")
+	}
+	if validHashes([]string{"a/b"}) == nil || ProfileHashes(`{"type":"qwdtt","carrier":{"hashes":["abcdefgh12"]}}`) != "abcdefgh12" {
+		t.Fatal("hashes")
 	}
 }

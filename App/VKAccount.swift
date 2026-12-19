@@ -338,12 +338,17 @@ enum VKAccountChoice {
         UserDefaults.standard.set(all, forKey: key)
     }
 
+    /// VK Teams guest calls instead of an account or hashes (slot 0); MRTT, qWDTT, WDTT Plus and FreeTurn.
+    static func teams(for profile: StoredProfile) -> Bool { slot(for: profile) == 0 }
+
+    static let teamsTypes: Set<String> = ["mrtt", "qwdtt", "wdttplus", "freeturn"]
+
     /// By link, so a subscription update keeps the choice.
     private static func choiceKey(_ profile: StoredProfile) -> String { profile.link ?? profile.id.uuidString }
 
     @MainActor
     static func account(for profile: StoredProfile) async throws -> [String: String] {
-        if let n = slot(for: profile) {
+        if let n = slot(for: profile), n > 0 {
             let store = VKAccountStore.slot(n)
             guard store.session != nil else { throw VKError("Аккаунт VK профиля отвязан: выберите другой в меню профиля") }
             return try await store.freshAccount()

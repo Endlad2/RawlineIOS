@@ -233,8 +233,8 @@ func parseMrtt(link string) (Profile, error) {
 	p := Profile{Name: name, Type: "mrtt", Carrier: cfg, Native: true}
 	switch {
 	case (!useServer || grant == nil) && provider == "max":
-		p.needsAccount = true
-		p.Note = "MRTT on a MAX account needs MAX sign-in: not yet on iOS"
+		p.Account = "max"
+		p.Note = "runs on the bound MAX account"
 	case !useServer || grant == nil:
 		p.Account = "vk"
 		p.Note = "runs on the bound VK account"

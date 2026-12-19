@@ -32,6 +32,8 @@ type Settings struct {
 	// VKAccount is the bound VK account (the app's "Аккаунт VK"): the app adds it to the settings it
 	// passes when it connects, with a fresh calls token; it is never saved with the settings.
 	VKAccount *VKAccount `json:"vk_account,omitempty"`
+	// MAXAccount is the bound MAX account (Настройки → Аккаунт MAX), added the same way.
+	MAXAccount *MAXAccount `json:"max_account,omitempty"`
 	// Stats serves the clash API on loopback for the app's traffic and connections screens (RawlineMobile's
 	// LiveStats / CurrentConnections); APISecret guards it and the dashboard.
 	Stats     bool   `json:"stats,omitempty"`
@@ -55,6 +57,15 @@ const (
 type VKAccount struct {
 	Token    string `json:"token"`
 	DeviceID string `json:"device_id"`
+}
+
+// MAXAccount is a MAX web client binding (RawlineMobile's MaxAccount.Binding): its token, the group the calls
+// are made in, the web session's device and MRTT's user_agent map.
+type MAXAccount struct {
+	Token     string         `json:"token"`
+	Group     string         `json:"group"`
+	DeviceID  string         `json:"device_id"`
+	UserAgent map[string]any `json:"user_agent,omitempty"`
 }
 
 // RuleSet is one remote sing-box rule-set the user added.
@@ -181,7 +192,7 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	}
 	run.Carriers = set.carriers
 	for i := range run.Carriers {
-		if err := bindAccount(&run.Carriers[i], settings.VKAccount); err != nil {
+		if err := bindAccount(&run.Carriers[i], settings); err != nil {
 			return RunConfig{}, err
 		}
 	}
@@ -381,7 +392,7 @@ func buildProbeConfig(profiles []Profile, settings Settings, native bool) (RunCo
 				skipped[i] = "one " + kind + " profile per test: test it on its own"
 				continue
 			}
-			if err := bindAccount(&one.carriers[0], settings.VKAccount); err != nil {
+			if err := bindAccount(&one.carriers[0], settings); err != nil {
 				skipped[i] = err.Error()
 				continue
 			}

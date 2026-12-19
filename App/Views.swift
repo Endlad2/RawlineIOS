@@ -101,6 +101,7 @@ struct ProfilesView: View {
     @State private var importText = ""
     @State private var editing: EditorTarget?
     @State private var testingServer: StoredProfile?
+    @State private var checkingHashes: StoredProfile?
     @State private var choosingWarp = false
     @State private var buildingGroup = false
     @State private var scanning = false
@@ -159,16 +160,22 @@ struct ProfilesView: View {
                                 .disabled(!profile.supported)
                             Button { testingServer = profile } label: { Label("Скорость и сервисы", systemImage: "speedometer") }
                                 .disabled(!profile.supported)
+                            if ["qwdtt", "wdttplus"].contains(profile.type), !RliosProfileHashes(profile.json).isEmpty {
+                                Button { checkingHashes = profile } label: { Label("Проверить хеши", systemImage: "checkmark.shield") }
+                            }
                             if let link = profile.link {
                                 Button { UIPasteboard.general.string = link } label: { Label("Копировать ссылку", systemImage: "doc.on.doc") }
                             }
-                            if profile.json.contains("\"account\":\"vk\"") && VKAccountStore.linked.count > 1 {
+                            if VKAccountChoice.teamsTypes.contains(profile.type) {
                                 Menu {
-                                    Button("Первый привязанный") { VKAccountChoice.set(nil, for: profile) }
-                                    ForEach(VKAccountStore.linked, id: \.slot) { store in
-                                        Button(store.title) { VKAccountChoice.set(store.slot, for: profile) }
+                                    Button("Как в профиле (аккаунт или хеши)") { VKAccountChoice.set(nil, for: profile) }
+                                    Button("VK Teams — гостевые звонки") { VKAccountChoice.set(0, for: profile) }
+                                    if profile.json.contains("\"account\":\"vk\"") {
+                                        ForEach(VKAccountStore.linked, id: \.slot) { store in
+                                            Button(store.title) { VKAccountChoice.set(store.slot, for: profile) }
+                                        }
                                     }
-                                } label: { Label("Аккаунт VK", systemImage: "person.crop.circle") }
+                                } label: { Label("Звонки VK", systemImage: "person.crop.circle") }
                             }
                         }
                     }
@@ -245,6 +252,7 @@ struct ProfilesView: View {
                     store.message = "Не удалось прочитать файл"
                 }
             }
+            .sheet(item: $checkingHashes) { HashCheckView(profile: $0) }
             .sheet(item: $testingServer) { profile in
                 ServerTestsView(profile: profile).environmentObject(store)
             }
@@ -332,6 +340,11 @@ struct SettingsView: View {
                         VKAccountsView()
                     } label: {
                         LabeledContent("Аккаунты VK", value: VKAccountStore.linked.isEmpty ? "не привязаны" : "\(VKAccountStore.linked.count)")
+                    }
+                    NavigationLink {
+                        MAXAccountView()
+                    } label: {
+                        LabeledContent("Аккаунт MAX", value: MAXAccountStore.shared.binding == nil ? "не привязан" : "привязан")
                     }
                 }
                 Section {

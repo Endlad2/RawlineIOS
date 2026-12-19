@@ -93,7 +93,7 @@ func TestCsqttAndSlipLinks(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 	spec := CarrierSpec{Kind: "csqtt", Config: p.Carrier, Account: "vk"}
-	if err := bindAccount(&spec, &VKAccount{Token: "t", DeviceID: "d"}); err != nil || spec.Config["hash_source"] != "auto_js" {
+	if err := bindAccount(&spec, Settings{VKAccount: &VKAccount{Token: "t", DeviceID: "d"}}); err != nil || spec.Config["hash_source"] != "auto_js" {
 		t.Fatal(err, spec.Config)
 	}
 	if _, err := ParseLink("csqtt://connect?v=2&host=127.0.0.1&peer=1&password=x"); err == nil {

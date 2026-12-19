@@ -60,6 +60,13 @@ final class VPNController: ObservableObject {
             var settings = settings
             if settings.dashboard, let path = Dashboard.install() { settings.dashboardPath = path }
             var settingsJSON = settings.json
+            var profileJSON = profile.json
+            if VKAccountChoice.teams(for: profile),
+               var fields = (try? JSONSerialization.jsonObject(with: Data(profileJSON.utf8))) as? [String: Any],
+               VKAccountChoice.teamsTypes.contains(fields["type"] as? String ?? "") {
+                fields["account"] = "teams"
+                profileJSON = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+            }
             // The routing the server's subscription provides, unless the user turned it off.
             if let group = profile.group, let sub = ProfileDatabase.load().subscriptions.first(where: { $0.id.uuidString == group }),
                sub.useRoute != false, let route = sub.route,
@@ -69,13 +76,20 @@ final class VPNController: ObservableObject {
                 settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
             }
             // A profile on the bound VK account gets a fresh calls token for this launch only.
-            if let data = profile.json.data(using: .utf8),
+            if let data = profileJSON.data(using: .utf8),
                let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "vk",
                var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
                 dict["vk_account"] = try await VKAccountChoice.account(for: profile)
                 settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
             }
-            let config = RliosBuildConfigJSON(profile.json, settingsJSON, &error)
+            // A profile on the bound MAX account (MRTT) gets its binding.
+            if let data = profileJSON.data(using: .utf8),
+               let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "max",
+               var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
+                dict["max_account"] = try MAXAccountStore.shared.settingsValue()
+                settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
+            }
+            let config = RliosBuildConfigJSON(profileJSON, settingsJSON, &error)
             if let error { throw error }
             if !RliosCheckRunConfig(config, &error), let error { throw error }
             try config.write(to: AppGroup.activeConfigFile, atomically: true, encoding: .utf8)
