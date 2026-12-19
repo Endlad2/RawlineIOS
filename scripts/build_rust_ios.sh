@@ -17,6 +17,9 @@ WORK=$(mktemp -d "${RUNNER_TEMP:-/tmp}/rlrust.XXXXXX")
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 # Host tools some C dependencies build first (LuaJIT's buildvm for CSQTTR) ask for it.
 export MACOSX_DEPLOYMENT_TARGET=11.0
+# LuaJIT's make runs with -e: its host tools (minilua, buildvm) must be macOS binaries, which
+# IPHONEOS_DEPLOYMENT_TARGET would otherwise turn into iOS ones (killed at launch).
+export HOST_CC="/usr/bin/clang -target arm64-apple-macos11.0"
 
 fetch() { # <dir> <url> <commit>
   git init -q "$1"
