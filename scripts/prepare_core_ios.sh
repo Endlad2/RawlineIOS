@@ -84,11 +84,18 @@ mdtt https://github.com/ttrroyy/MRTT.git 29b236efc7180387ea4e12c1c639ccf8fd5a752
 mrtt https://github.com/ttrroyy/MRTT.git 29b236efc7180387ea4e12c1c639ccf8fd5a7528 go_client
 wdttplus https://github.com/Ivan4537/WDTT-Plus.git d5b1048bf8adceb173bd6bbd6f4b042714a55055 go_client
 EOF_UPSTREAM
+# S3 Bypass: the fedarisha protocol of Xray-core-fedarisha at the commit RawlineMobile's
+# scripts/build_carrier_clients.sh pins, grafted into the core's own Xray.
+fetch_upstream "$RAWLINE/.rlios-src/fedarisha" https://github.com/Fedarisha/Xray-core-fedarisha.git a04f4c09972b2aa7d6255197732c1c20e3fdc8a1
+"$PY" "$ROOT/go/patches/merge_gomod.py" "$("$PY" "$ROOT/go/patches/patch_fedarisha_ios.py" "$RAWLINE/.rlios-src/fedarisha" "$CORE" | tr -d '\r')" "$CORE"
 # go.sum for every transport program, for iOS and for the Linux checks in CI.
 for os in ios linux; do
   (cd "$CORE" && GOFLAGS=-mod=mod GOOS=$os GOARCH=arm64 CGO_ENABLED=0 go list -deps \
     -tags with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0,rlios_core $(cat carriers/packages.txt) > /dev/null)
 done
+# go.sum for the bind itself (rlios with the grafted fedarisha package).
+(cd "$CORE" && GOFLAGS=-mod=mod GOOS=ios GOARCH=arm64 CGO_ENABLED=0 go list -deps \
+  -tags with_quic,with_wireguard,with_utls,with_clash_api,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_low_memory,rlios_core ./mobile ./rlios > /dev/null)
 
 # Same REALITY client overlay as script/build_android.sh.
 (cd "$CORE" && "$PY" ../script/reality_overlay.py --in-place)

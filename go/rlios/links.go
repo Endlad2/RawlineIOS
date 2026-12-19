@@ -910,6 +910,21 @@ func parseJSON(text string) ([]Profile, error) {
 		items = v
 	case map[string]any:
 		if outs, ok := v["outbounds"].([]any); ok {
+			// The original S3 Bypass app's Xray config: its fedarisha outbound, named by remarks.
+			for _, o := range outs {
+				if m, ok := o.(map[string]any); ok && m["protocol"] == "fedarisha" {
+					name, _ := v["remarks"].(string)
+					if tag, _ := m["tag"].(string); name == "" && tag != "proxy" {
+						name = tag
+					}
+					settings, _ := m["settings"].(map[string]any)
+					p, err := s3BypassProfile(name, settings)
+					if err != nil {
+						return nil, err
+					}
+					return []Profile{p}, nil
+				}
+			}
 			items = append(items, outs...)
 			if eps, ok := v["endpoints"].([]any); ok {
 				items = append(items, eps...)
@@ -934,6 +949,15 @@ func parseJSON(text string) ([]Profile, error) {
 			continue
 		}
 		typ, _ := obj["type"].(string)
+		if typ == "s3bypass" {
+			name, _ := obj["name"].(string)
+			p, err := s3BypassProfile(firstNonEmpty(name, str(obj["tag"])), obj)
+			if err != nil {
+				return nil, err
+			}
+			profiles = append(profiles, p)
+			continue
+		}
 		if !proxyTypes[typ] {
 			continue
 		}

@@ -1,0 +1,39 @@
+"""Graft S3 Bypass's fedarisha protocol into RawlineCore's Xray (its replace target .rawline/xray-core).
+
+usage: patch_fedarisha_ios.py <Xray-core-fedarisha checkout> <RawlineCore dir>
+
+RawlineMobile runs Fedarisha/Xray-core-fedarisha as a second program (libs3bypass.so). An extension
+cannot start one, and a second Xray in the same binary would clash with the core's own, so only the
+fork's proxy/fedarisha package (client and server, MPL-2.0 like Xray) and its JSON loader are copied in,
+and "fedarisha" joins the outbound loaders. Prints the path of a go.mod holding just the modules the
+package adds (AWS S3 SDK, yamux), for merge_gomod.py.
+"""
+import re
+import shutil
+import sys
+from pathlib import Path
+
+fork, core = Path(sys.argv[1]), Path(sys.argv[2])
+xray = core / ".rawline" / "xray-core"
+assert (xray / "infra" / "conf" / "xray.go").is_file(), "no .rawline/xray-core in RawlineCore"
+
+dst = xray / "proxy" / "fedarisha"
+shutil.rmtree(dst, ignore_errors=True)
+shutil.copytree(fork / "proxy" / "fedarisha", dst, ignore=shutil.ignore_patterns("*_test.go"))
+shutil.copy(fork / "infra" / "conf" / "fedarisha.go", xray / "infra" / "conf" / "fedarisha.go")
+
+conf = xray / "infra" / "conf" / "xray.go"
+s = conf.read_text(encoding="utf-8")
+anchor = '\t\t"wireguard":   func() interface{} { return &WireGuardConfig{IsClient: true} },\n\t}, "protocol", "settings")'
+assert s.count(anchor) == 1, "Xray outbound loaders changed"
+s = s.replace(anchor, anchor.replace('\n\t}, "protocol"',
+              '\n\t\t"fedarisha":   func() interface{} { return new(FedarishaClientConfig) },\n\t}, "protocol"'))
+conf.write_text(s, encoding="utf-8", newline="\n")
+
+text = (fork / "go.mod").read_text(encoding="utf-8")
+wanted = [m.group(0).strip() for m in re.finditer(r"^\s*(github\.com/aws/\S+|github\.com/hashicorp/yamux) v\S+", text, re.M)]
+assert any("service/s3 " in w for w in wanted), "fork go.mod has no S3 SDK"
+mod = core / ".rlios-fedarisha.mod"
+mod.write_text("module fedarisha\n\ngo 1.26\n\nrequire (\n" + "".join("\t" + w.split(" //")[0] + "\n" for w in wanted) + ")\n",
+               encoding="utf-8", newline="\n")
+print(mod)

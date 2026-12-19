@@ -88,7 +88,7 @@
 | TUIC v5 | `Tuic.kt` | `links.go` | 🟡 |
 | AnyTLS | `AnyTls.kt` | `links.go` | 🟡 |
 | ShadowTLS | `ShadowTls.kt` | `links_more.go` | 🟡 |
-| NaïveProxy | `Naive.kt` (cronet-go) | нужна iOS-сборка cronet (`with_naive_outbound`, `cronet-go/lib/ios_arm64`); тег выключен до проверки сборки в CI и замера памяти расширения (cronet тяжёлый) | ⏳ |
+| NaïveProxy | `Naive.kt` (cronet-go) | ядро с `with_naive_outbound` на статической библиотеке cronet-go для iOS (её системные фреймворки — в `project.yml`); ссылки `naive+https://`, `naive+quic://` (`links_naive.go`); память cronet в расширении — замер на устройстве | 🟡 |
 | Mieru, Snell, Juicity | `Mieru.kt`, `Snell.kt`, `Juicity.kt` | `links_more.go` | 🟡 |
 | MASQUE | `Masque.kt` | `masque://` → эндпоинт WARP MASQUE (`links_dns.go`) | 🟡 |
 | TrustTunnel | `TrustTunnel.kt` + `scripts/patch_mobile_trusttunnel.py` | патч применяется; `tt://user:pass@host` разбирается, deep link `tt://?…` — этап 2b | 🟡 |
@@ -125,7 +125,7 @@
 | SlipStream | `DnsTunnel.kt` (`type=slipstream`), `libslipstream.so` | Rust (slipstream-rust, picoquic + OpenSSL на C) | ✅ `RlSlipstream.framework` (picoquic через cmake под iOS, OpenSSL vendored), запускается в процессе помощником dnstun RawlineMobile (VayDNS); слушает Unix-сокет во временной папке расширения; ссылки `slipnet://` и SlipStream в `dnst://` | 6 |
 | SSTP | `Sstp.kt`, `libsstp.so`, `carriers/sstp` | Go (свой PPP/SSTP стек) | ✅ в процессе, ссылки `sstp://` | 4b |
 | AIVPN | `Aivpn.kt`, `libaivpn.so` | Rust, infosave2007/aivpn | ✅ собственное iOS-ядро апстрима `aivpn-ios-core` (staticlib, `scripts/build_aivpn_ios.sh` → `AivpnCore.xcframework`, отдельный CI-джоб) в процессе: `aivpn_run_tunnel` на одном конце datagram-socketpair, на другом — userspace-стек gVisor (wireguard-go netstack) за SOCKS5-мостом с учёткой запуска (`go/rlios/carrier_aivpn_core.go`, `socks.go`), так что маршрутизация и цепочки работают; ключ устройства хранится в App Group. Мост только TCP; одна AIVPN-сессия на процесс | 6 |
-| S3 Bypass | `S3Bypass.kt`, `libs3bypass.so` | Go, Xray-core-fedarisha | вариант Xray в одном runtime конфликтует с основным Xray — нужен отдельный пакет-фасад или общий форк | 5 |
+| S3 Bypass | `S3Bypass.kt`, `libs3bypass.so` | Go, Xray-core-fedarisha | ✅ пакет `proxy/fedarisha` форка встроен в Xray ядра (`go/patches/patch_fedarisha_ios.py`, тот же коммит, что у Android), профиль — outbound Xray за SOCKS-мостом, как xhttp; импорт JSON `s3bypass` и Xray-конфига приложения S3 Bypass (`links_s3.go`) | 6 |
 | VK call hash / ссылки звонков | `VkCallHash.kt` | Kotlin | ✅ `stripVKHash` в `rlios/links_native.go` | 4 |
 
 Мосты MRTT, WDTT Plus и CSQTT в `qwdtt/` запускают отдельные бинарники (`exec.Command`): в расширении iOS

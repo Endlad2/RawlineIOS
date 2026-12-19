@@ -308,3 +308,17 @@ func TestNaiveLinks(t *testing.T) {
 		t.Fatal(p, err)
 	}
 }
+
+func TestS3Bypass(t *testing.T) {
+	cfg := `{"remarks":"Мой S3","outbounds":[{"tag":"proxy","protocol":"fedarisha","settings":{"storage":{"type":"s3","bucket":"b","endpoint":"https://storage.example","accessKey":"a","secretKey":"s"},"tuning":{"pollIntervalMs":200}}}]}`
+	ps, err := ParseText(cfg)
+	if err != nil || len(ps) != 1 || ps[0].Type != "s3bypass" || ps[0].Name != "Мой S3" || ps[0].Xray["protocol"] != "fedarisha" || !ps[0].Supported {
+		t.Fatal(ps, err)
+	}
+	if _, err := ParseText(`{"type":"s3bypass","storage":{"bucket":"b","accessKey":"a","secretKey":"s"}}`); err == nil {
+		t.Fatal("no endpoint or region accepted")
+	}
+	if ps, err := ParseText(`{"type":"s3bypass","storage":{"bucket":"b","region":"eu-west-1","accessKey":"a","secretKey":"s"}}`); err != nil || ps[0].Name != "S3 s3.eu-west-1.amazonaws.com/b" {
+		t.Fatal(ps, err)
+	}
+}
