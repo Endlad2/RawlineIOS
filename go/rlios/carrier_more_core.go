@@ -4,6 +4,7 @@ package rlios
 
 import (
 	cottendns "RawlineCore/carriers/cottendns/cmd/rawline-cottendns"
+	dnstun "RawlineCore/carriers/dnstun/cmd/rawline-dnstun"
 	olcrtc "RawlineCore/carriers/olcrtc/cmd/rawline-olcrtc"
 	openflux "RawlineCore/carriers/openflux/mobile/cmd/rawline-openflux"
 	openfluxkey "RawlineCore/carriers/openfluxkey/cmd/rawline-openfluxkey"
@@ -18,4 +19,6 @@ func init() {
 	registerProgram("openfluxkey", openfluxkey.Run, configFlag("--rawline-config"), nil)
 	registerProgram("cottendns", cottendns.Run, configFlag("--rawline-config"), nil)
 	registerProgram("soar", soar.Run, configFlag("--rawline-config"), nil)
+	// RawlineMobile's DNS tunnel helper with slipstream-client in process (RlSlipstream.framework).
+	registerProgram("slipstream", dnstun.Run, configFlag("--rawline-config"), nil)
 }

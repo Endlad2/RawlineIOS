@@ -112,6 +112,9 @@ func bindAccount(spec *CarrierSpec, vk *VKAccount) error {
 	switch spec.Kind {
 	case "freeturn":
 		spec.Config["vk_token"] = vk.Token
+	case "csqtt":
+		// CSQTT's Auto JS source: calls made with the account's own access token.
+		spec.Config["vk_access_token"], spec.Config["hash_source"], spec.Config["vk_anon_path"] = vk.Token, "auto_js", "auto_js"
 	default:
 		spec.Config["turn_account"] = map[string]any{"provider": "vk", "token": vk.Token, "device_id": vk.DeviceID}
 	}

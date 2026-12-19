@@ -1,0 +1,118 @@
+package rlios
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"errors"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// csqttVariants: the client a profile's server speaks (Csqtt.kt "csqtt_version") → the bridge's protocol_variant.
+var csqttVariants = map[string]string{"2.5.0": "legacy", "2.1.9": "compat", "2.5.3": "csqttr"}
+
+// decryptCsqtt opens CSQTT 2.5.0's encrypted link payload: AES-256-GCM, key sha256("csqtt-chiper-key"), nonce first.
+func decryptCsqtt(payload string) (string, bool) {
+	clean := strings.NewReplacer("\n", "", "\r", "", " ", "").Replace(strings.TrimSpace(payload))
+	raw, ok := decodeBase64(clean)
+	if !ok || len(raw) < 28 {
+		return "", false
+	}
+	key := sha256.Sum256([]byte("csqtt-chiper-key"))
+	block, _ := aes.NewCipher(key[:])
+	gcm, _ := cipher.NewGCM(block)
+	plain, err := gcm.Open(nil, []byte(raw[:12]), []byte(raw[12:]), nil)
+	if err != nil {
+		return "", false
+	}
+	return string(plain), true
+}
+
+// parseCsqtt reads csqtt://<encrypted>, csqtt://connect?v=2&host=&peer=&password=&hashes=|token= and
+// csqtt://password@host:port (Csqtt.kt). The profile runs Rawline's qWDTT bridge with the CSQTT Rust client
+// in process.
+func parseCsqtt(link string) (Profile, error) {
+	text := strings.TrimSpace(link)
+	if len(text) > 65536 {
+		return Profile{}, errors.New("csqtt link too long")
+	}
+	body := text[len("csqtt://"):]
+	var q url.Values
+	name := ""
+	if plain, ok := decryptCsqtt(strings.SplitN(body, "#", 2)[0]); ok {
+		plain = strings.ReplaceAll(plain, "&amp;", "&")
+		plain = strings.TrimPrefix(strings.TrimPrefix(plain, "csqtt://"), "connect?")
+		q, _ = url.ParseQuery(strings.ReplaceAll(plain, ";", "&"))
+	} else if strings.HasPrefix(body, "connect?") {
+		u, err := url.Parse(text)
+		if err != nil {
+			return Profile{}, errors.New("bad csqtt link")
+		}
+		q, name = u.Query(), u.Fragment
+	} else {
+		u, err := url.Parse(text)
+		if err != nil || u.Hostname() == "" || u.Port() == "" || u.User == nil {
+			return Profile{}, errors.New("bad csqtt link")
+		}
+		password := u.User.Username()
+		if p, ok := u.User.Password(); ok {
+			password += ":" + p
+		}
+		q = url.Values{"v": {"2"}, "host": {u.Hostname()}, "peer": {u.Port()}, "password": {password}}
+		name = u.Fragment
+	}
+	if q.Get("v") != "2" {
+		return Profile{}, errors.New("csqtt link: unknown version")
+	}
+	host := strings.TrimSpace(q.Get("host"))
+	port, err := strconv.Atoi(q.Get("peer"))
+	password := strings.TrimSpace(q.Get("password"))
+	if host == "" || err != nil || port < 1 || port > 65535 || password == "" || strings.ContainsAny(host+password, " \t\r\n|") {
+		return Profile{}, errors.New("csqtt link needs host, peer and password")
+	}
+	switch strings.ToLower(host) {
+	case "0.0.0.0", "127.0.0.1", "localhost", "::1":
+		return Profile{}, errors.New("csqtt link points at this device")
+	}
+	version := firstNonEmpty(q.Get("csqtt_version"), "2.5.0")
+	variant, ok := csqttVariants[version]
+	if !ok {
+		return Profile{}, errors.New("unknown CSQTT version " + version)
+	}
+	var hashes []any
+	if raw := q.Get("hashes"); raw != "" {
+		seen := map[string]bool{}
+		for _, h := range strings.FieldsFunc(raw, func(r rune) bool { return r == '+' || r == ' ' }) {
+			h = stripVKHash(h)
+			if len(h) < 16 || seen[h] || strings.ContainsAny(h, ",| ") {
+				return Profile{}, errors.New("csqtt link: bad VK hash")
+			}
+			seen[h] = true
+			hashes = append(hashes, h)
+		}
+		if len(hashes) > 6 {
+			return Profile{}, errors.New("csqtt link: at most six VK hashes")
+		}
+	}
+	token := strings.TrimSpace(q.Get("token"))
+	if token != "" && len(hashes) > 0 {
+		return Profile{}, errors.New("csqtt link has both hashes and a token")
+	}
+	cfg := map[string]any{"backend": "csqtt", "protocol_variant": variant, "csqtt_version": version,
+		"peer": net.JoinHostPort(host, strconv.Itoa(port)), "password": password, "hashes": hashes,
+		"hash_source": "manual", "vk_anon_path": "vkcalls", "captcha_mode": "auto", "obfs": "unified",
+		"turn_transport": "udp", "srtp_mode": "auto", "fingerprint": "firefox", "client_ids": "8202606,6287487",
+		"workers": 10, "mode": "dtls", "go_dns": "yandex", "device_id": firstNonEmpty(q.Get("device_id"), newDeviceID())}
+	p := Profile{Name: firstNonEmpty(q.Get("name"), q.Get("remark"), name, "CSQTT "+host), Type: "csqtt", Carrier: cfg, Native: true}
+	switch {
+	case token != "":
+		cfg["vk_access_token"], cfg["hash_source"], cfg["vk_anon_path"] = token, "auto_js", "auto_js"
+	case len(hashes) == 0:
+		// A link without calls: the bound VK account makes them (CSQTT's Auto JS source).
+		p.Account = "vk"
+	}
+	return p, nil
+}

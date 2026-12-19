@@ -67,8 +67,8 @@ func TestBuildConfigWireGuardEndpoint(t *testing.T) {
 }
 
 func TestBuildConfigRefusesNative(t *testing.T) {
-	p := mustParse(t, "csqtt://x")
-	if _, err := BuildConfig(p, DefaultSettings()); err == nil || !strings.Contains(err.Error(), "csqtt") {
+	p := mustParse(t, "phobos://x")
+	if _, err := BuildConfig(p, DefaultSettings()); err == nil || !strings.Contains(err.Error(), "phobos") {
 		t.Fatalf("got %v", err)
 	}
 }

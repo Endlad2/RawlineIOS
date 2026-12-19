@@ -17,11 +17,13 @@ import (
 const maxDnstLink = 64 * 1024
 
 var dnstParams = []string{"pubkey", "cert", "record-type", "dnstt-compat", "clientid-size", "idle-timeout",
-	"keepalive", "mkey", "encryption", "user", "password", "pk", "method"}
+	"keepalive", "mkey", "encryption", "user", "password", "pk", "method", "keep-alive-interval", "authoritative",
+	"congestion-control"}
 
 // The first nine live in the JSON form's "transport" object, the rest in "backend".
 var dnstTransportParams = map[string]bool{"pubkey": true, "cert": true, "record-type": true, "dnstt-compat": true,
-	"clientid-size": true, "idle-timeout": true, "keepalive": true, "mkey": true, "encryption": true}
+	"clientid-size": true, "idle-timeout": true, "keepalive": true, "mkey": true, "encryption": true,
+	"keep-alive-interval": true, "authoritative": true, "congestion-control": true}
 
 var masterDNSMethods = []string{"none", "xor", "chacha20", "aes-128-gcm", "aes-192-gcm", "aes-256-gcm"}
 
@@ -138,6 +140,10 @@ func parseDnst(link string) (Profile, error) {
 		return dnsttProfile(d)
 	case "masterdns":
 		return masterDNSProfile(d)
+	case "slipstream":
+		keepAlive, _ := strconv.Atoi(d.params["keep-alive-interval"])
+		return slipstreamProfile(d, d.params["authoritative"] == "true" || d.params["authoritative"] == "1", keepAlive,
+			strings.ToLower(d.params["congestion-control"]))
 	}
 	return Profile{}, fmt.Errorf("DNS tunnel %q is not supported", d.transport)
 }

@@ -3,6 +3,9 @@ package rlios
 import (
 	"bytes"
 	"compress/flate"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -71,5 +74,44 @@ func TestProbeNativeProfiles(t *testing.T) {
 	}
 	if _, skipped, _ := BuildProbeConfig([]Profile{a}, DefaultSettings()); skipped[0] == "" {
 		t.Fatal("the plain probe must skip native profiles")
+	}
+}
+
+func TestCsqttAndSlipLinks(t *testing.T) {
+	hash := "abcdefghijklmnopqrstuv"
+	p, err := ParseLink("csqtt://connect?v=2&host=vpn.example.com&peer=46000&password=pw&hashes=" + hash + "&csqtt_version=2.5.3#C")
+	if err != nil || p.Type != "csqtt" || p.Carrier["protocol_variant"] != "csqttr" || p.Account != "" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	key := sha256.Sum256([]byte("csqtt-chiper-key"))
+	block, _ := aes.NewCipher(key[:])
+	gcm, _ := cipher.NewGCM(block)
+	nonce := make([]byte, 12)
+	sealed := gcm.Seal(nonce, nonce, []byte("v=2&host=h.example.com&peer=1&password=x"), nil)
+	p, err = ParseLink("csqtt://" + base64.RawURLEncoding.EncodeToString(sealed))
+	if err != nil || p.Account != "vk" || p.Carrier["peer"] != "h.example.com:1" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	spec := CarrierSpec{Kind: "csqtt", Config: p.Carrier, Account: "vk"}
+	if err := bindAccount(&spec, &VKAccount{Token: "t", DeviceID: "d"}); err != nil || spec.Config["hash_source"] != "auto_js" {
+		t.Fatal(err, spec.Config)
+	}
+	if _, err := ParseLink("csqtt://connect?v=2&host=127.0.0.1&peer=1&password=x"); err == nil {
+		t.Fatal("loopback accepted")
+	}
+	p, err = ParseLink("dnst://t.example.com/slipstream/socks?keep-alive-interval=300#s")
+	if err != nil || p.Type != "slipstream" || p.Carrier["keep_alive_interval"] != 300 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	fields := make([]string, 50)
+	fields[1], fields[2], fields[3], fields[4], fields[6], fields[7] = "ss", "Slip", "s.example.com", "1.1.1.1:53:1", "200", "bbr"
+	p, err = ParseLink("slipnet://" + base64.StdEncoding.EncodeToString([]byte(strings.Join(fields, "|"))))
+	if err != nil || p.Type != "slipstream" || p.Carrier["authoritative"] != true || p.Carrier["congestion_control"] != "bbr" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	fields[1], fields[11] = "dnstt", strings.Repeat("ab", 32)
+	p, err = ParseLink("slipnet://" + base64.StdEncoding.EncodeToString([]byte(strings.Join(fields, "|"))))
+	if err != nil || p.Type != "dnstt" {
+		t.Fatalf("%+v %v", p, err)
 	}
 }

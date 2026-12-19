@@ -17,6 +17,9 @@ import (
 // 162) would not fit the extension's memory budget. Two groups of nine keep a mobile link's speed.
 const extensionQwdttWorkers = 18
 
+// extensionCsqttWorkers caps CSQTT's workers (Android default 18, CSQTT's own 10).
+const extensionCsqttWorkers = 10
+
 // extensionFreeturnStreams caps FreeTurn's TURN allocations (Android default 12) for the same reason.
 const extensionFreeturnStreams = 8
 
@@ -25,6 +28,11 @@ func init() {
 	registerProgram("mrtt", mrtt.Run, configFlag("-config"), func(cfg map[string]any) { capInt(cfg, "workers", 18) })
 	registerProgram("qwdtt", qwdtt.Run, configFlag("-config"), func(cfg map[string]any) {
 		capInt(cfg, "workers", extensionQwdttWorkers)
+	})
+	// CSQTT: qWDTT's bridge with the CSQTT Rust client in process (RlCsqtt*.framework, one per protocol
+	// version). Every worker is a TURN allocation with its own buffers: the extension keeps the default ten.
+	registerProgram("csqtt", qwdtt.Run, configFlag("-csqtt-config"), func(cfg map[string]any) {
+		capInt(cfg, "workers", extensionCsqttWorkers)
 	})
 	registerProgram("sstp", sstp.Run, configFlag("--rawline-config"), nil)
 	registerProgram("freeturn", freeturn.Run, configFlag("--rawline-config"), func(cfg map[string]any) {

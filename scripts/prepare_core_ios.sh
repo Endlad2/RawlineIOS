@@ -78,6 +78,7 @@ openflux https://github.com/p1neappleXpress/OpenFlux.git f492a1a33b7581ad8f88118
 openfluxkey https://github.com/wlruscfd/openflux-server.git fc5647767c9daba6571ec3157f9be9b6ffe6e551
 cottendns https://github.com/TaJirax/cottenDNS.git ac8e86ed83a5006ab320468daaebe759d9574da6
 soar https://github.com/getlantern/soar.git 2a113bf20907a305c6bfb4b0f49141a88a10b5ce
+dnstun https://github.com/net2share/vaydns.git a0ff70110d5e96686ab8f4c8e1c44cd09be07a75
 mdtt https://github.com/ttrroyy/MRTT.git 29b236efc7180387ea4e12c1c639ccf8fd5a7528 mdtt
 mrtt https://github.com/ttrroyy/MRTT.git 29b236efc7180387ea4e12c1c639ccf8fd5a7528 go_client
 wdttplus https://github.com/Ivan4537/WDTT-Plus.git d5b1048bf8adceb173bd6bbd6f4b042714a55055 go_client

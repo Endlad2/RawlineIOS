@@ -15,6 +15,7 @@ import (
 	"time"
 
 	cottendns "RawlineCore/carriers/cottendns/cmd/rawline-cottendns"
+	dnstun "RawlineCore/carriers/dnstun/cmd/rawline-dnstun"
 	"RawlineCore/carriers/freeturn"
 	"RawlineCore/carriers/mrtt"
 	olcrtc "RawlineCore/carriers/olcrtc/cmd/rawline-olcrtc"
@@ -105,6 +106,7 @@ func main() {
 	// No SOCKS listener, no credentials: every client refuses before it dials anything.
 	for name, entry := range map[string]func([]string, io.Reader, io.Writer) error{
 		"olcrtc": olcrtc.Run, "openflux": openflux.Run, "openfluxkey": openfluxkey.Run, "cottendns": cottendns.Run, "soar": soar.Run,
+		"dnstun": dnstun.Run,
 	} {
 		if err := run(entry, "--rawline-config", map[string]any{"socks": "0.0.0.0:1"}); err == nil {
 			fmt.Printf("FAIL %s: accepted a config without a loopback SOCKS listener\n", name)
@@ -119,6 +121,13 @@ func main() {
 		fail = true
 	} else {
 		fmt.Printf("ok   mrtt: %v\n", err)
+	}
+	// CSQTT rides qWDTT's bridge (-csqtt-config): a launch without credentials must be refused, not run.
+	if err := run(qwdtt.Run, "-csqtt-config", map[string]any{"backend": "csqtt", "peer": "1.2.3.4:46000"}); err == nil {
+		fmt.Println("FAIL csqtt: started without credentials")
+		fail = true
+	} else {
+		fmt.Printf("ok   csqtt: %v\n", err)
 	}
 	// WDTT Plus: a bad flag value must come back as an error, not end the process.
 	if err := run(wdttplus.Run, "-n", map[string]any{}); err == nil {
