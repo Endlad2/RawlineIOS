@@ -163,6 +163,9 @@ struct DeployEditorView: View {
             if ["qwdtt", "mrtt"].contains(kind), server["installed"] == "true", (server["adminPin"] ?? "").hasPrefix("sha256/") {
                 Section {
                     NavigationLink("Доступы и устройства") { AdminAccessView(server: server) }
+                    if kind == "mrtt" {
+                        NavigationLink("Подписки (несколько узлов)") { MRTTSubscriptionsView(server: server) }
+                    }
                 }
             }
             if kind == "freeturn", server["installed"] == "true" {

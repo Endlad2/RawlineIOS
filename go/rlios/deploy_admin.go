@@ -7,11 +7,13 @@ package rlios
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,6 +154,47 @@ func (c *adminClient) call(path string, form url.Values) (map[string]any, error)
 	return out, nil
 }
 
+// callJSON posts a JSON body (the MRTT subscription API).
+func (c *adminClient) callJSON(path string, body map[string]any) (map[string]any, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, c.base+path, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.s["adminToken"])
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	if resp.StatusCode/100 != 2 {
+		if msg, _ := out["error"].(string); msg != "" {
+			return nil, errors.New(msg)
+		}
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if out == nil {
+		out = map[string]any{}
+	}
+	return out, nil
+}
+
+// nodeAddress is the server's admin endpoint as other nodes of a subscription reach it (QwdttAdmin.nodeAddress).
+func (c *adminClient) nodeAddress() (string, error) {
+	port, err := c.s.port("adminPort")
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(strings.Trim(strings.TrimSpace(c.s["host"]), "[]"), strconv.Itoa(port)), nil
+}
+
 func (c *adminClient) access(m map[string]any) AdminAccess {
 	var a AdminAccess
 	b, _ := json.Marshal(m)
@@ -290,4 +333,187 @@ func AdminDelete(serverJSON, password string) error {
 		return nil, err
 	})
 	return err
+}
+
+// AdminSubscription is one MRTT subscription: accesses of one or more nodes sold together (QwdttAdmin.Subscription).
+type AdminSubscription struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Enabled bool          `json:"enabled"`
+	Nodes   []string      `json:"nodes"`
+	Devices int           `json:"devices"`
+	Limit   int           `json:"max_devices"`
+	Expires int64         `json:"expires_at"`
+	Members []AdminAccess `json:"members"`
+}
+
+// AdminSubscriptions lists an MRTT server's subscriptions (AdminSubscription JSON array).
+func AdminSubscriptions(serverJSON string) (string, error) {
+	return adminDo(serverJSON, func(c *adminClient) (any, error) {
+		if c.s["kind"] != "mrtt" {
+			return nil, errors.New("подписки есть только у MRTT")
+		}
+		out, err := c.call("/admin/subscriptions", nil)
+		if err != nil {
+			return nil, err
+		}
+		rows, _ := out["subscriptions"].([]any)
+		subs := []AdminSubscription{}
+		for _, row := range rows {
+			m, _ := row.(map[string]any)
+			if m == nil {
+				continue
+			}
+			sub := AdminSubscription{ID: str(m["id"]), Name: firstNonEmpty(str(m["name"]), str(m["id"])), Members: []AdminAccess{}}
+			sub.Enabled, _ = m["enabled"].(bool)
+			if n, ok := m["max_devices"].(float64); ok {
+				sub.Limit = int(n)
+			}
+			if n, ok := m["expires_at"].(float64); ok {
+				sub.Expires = int64(n)
+			}
+			if d, ok := m["devices"].([]any); ok {
+				sub.Devices = len(d)
+			}
+			if nodes, ok := m["nodes"].([]any); ok {
+				for _, n := range nodes {
+					sub.Nodes = append(sub.Nodes, str(n))
+				}
+			}
+			if members, ok := m["members"].([]any); ok {
+				for _, mm := range members {
+					if a, ok := mm.(map[string]any); ok {
+						if acc := c.access(a); acc.Password != "" {
+							sub.Members = append(sub.Members, acc)
+						}
+					}
+				}
+			}
+			subs = append(subs, sub)
+		}
+		return subs, nil
+	})
+}
+
+// AdminCreateSubscription creates an MRTT subscription on one or more nodes (QwdttAdmin.createSubscription).
+// sourcesJSON is [{"server": <server JSON>, "passwords": [...]}], the first one being the main node: it sets the
+// expiry the others share and admits them with a one-time token. Everything is saved disabled first and enabled
+// once all nodes accepted it; on a failure the nodes already written are rolled back.
+func AdminCreateSubscription(name, provider string, days, limit int, sourcesJSON string) error {
+	var sources []struct {
+		Server    json.RawMessage `json:"server"`
+		Passwords []string        `json:"passwords"`
+	}
+	if err := json.Unmarshal([]byte(sourcesJSON), &sources); err != nil || len(sources) == 0 {
+		return errors.New("выберите серверы подписки")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("введите название подписки")
+	}
+	var clients []*adminClient
+	defer func() {
+		for _, c := range clients {
+			c.closer()
+		}
+	}()
+	var nodes []string
+	for _, src := range sources {
+		c, err := newAdminClient(string(src.Server))
+		if err != nil {
+			return err
+		}
+		clients = append(clients, c)
+		if c.s["kind"] != "mrtt" {
+			return errors.New("подписки есть только у MRTT")
+		}
+		addr, err := c.nodeAddress()
+		if err != nil {
+			return err
+		}
+		for _, n := range nodes {
+			if n == addr {
+				return errors.New("один сервер выбран дважды")
+			}
+		}
+		nodes = append(nodes, addr)
+	}
+	idBytes := make([]byte, 16)
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(idBytes); err != nil {
+		return err
+	}
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return err
+	}
+	idBytes[6], idBytes[8] = idBytes[6]&0x0f|0x40, idBytes[8]&0x3f|0x80
+	h := hex.EncodeToString(idBytes)
+	id := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+	token := hex.EncodeToString(tokenBytes)
+	send := func(c *adminClient, op string, data map[string]any) (map[string]any, error) {
+		data["id"], data["op"] = id, op
+		return c.callJSON("/admin/subscriptions", data)
+	}
+	var touched []*adminClient
+	var expiry int64
+	err := func() error {
+		for i, c := range clients {
+			passwords := sources[i].Passwords
+			if passwords == nil {
+				passwords = []string{}
+			}
+			data := map[string]any{"name": name, "provider": provider, "enabled": false, "sources": passwords,
+				"nodes": nodes, "max_devices": limit}
+			if len(nodes) > 1 {
+				admission := map[string]any{"token": token}
+				if i > 0 {
+					admission["endpoint"], admission["pin"] = nodes[0], clients[0].s["adminPin"]
+				}
+				data["admission"] = admission
+			}
+			if i == 0 {
+				data["days"] = days
+			} else {
+				data["shared_expiry"] = expiry
+			}
+			touched = append(touched, c)
+			out, err := send(c, "save", data)
+			if err != nil {
+				return err
+			}
+			if i == 0 {
+				saved, _ := out["subscriptions"].([]any)
+				for _, row := range saved {
+					if m, ok := row.(map[string]any); ok && str(m["id"]) == id {
+						if v, ok := m["expires_at"].(float64); ok {
+							expiry = int64(v)
+						}
+					}
+				}
+				if days != 0 && expiry <= 0 {
+					return errors.New("не удалось подтвердить срок подписки")
+				}
+			}
+		}
+		for _, c := range touched {
+			if _, err := send(c, "enable", map[string]any{"enabled": true}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}()
+	if err != nil {
+		var unchecked []string
+		for i := len(touched) - 1; i >= 0; i-- {
+			if _, derr := send(touched[i], "delete", map[string]any{}); derr != nil {
+				addr, _ := touched[i].nodeAddress()
+				unchecked = append(unchecked, addr)
+			}
+		}
+		if len(unchecked) > 0 {
+			return fmt.Errorf("проверьте подписку «%s» на %s", name, strings.Join(unchecked, ", "))
+		}
+		return err
+	}
+	return nil
 }
