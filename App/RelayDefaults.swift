@@ -19,7 +19,7 @@ enum RelayDefaults {
         var id: String { key }
     }
 
-    struct Protocol: Identifiable {
+    struct RelayKind: Identifiable {
         let kind: String
         let title: String
         let fields: [Field]
@@ -32,8 +32,8 @@ enum RelayDefaults {
     private static let teams = [Option(value: false, label: "Аккаунт VK"), Option(value: true, label: "VK Teams (без аккаунта)")]
 
     /// The protocols and settings, as on Android (those the iOS transports take).
-    static let protocols: [Protocol] = [
-        Protocol(kind: "qwdtt", title: "qWDTT", fields: [
+    static let protocols: [RelayKind] = [
+        RelayKind(kind: "qwdtt", title: "qWDTT", fields: [
             Field(key: "mode", title: "Режим туннеля", options: [Option(value: "wg", label: "WG"), Option(value: "raw", label: "RAW")], builtin: "wg"),
             Field(key: "turn_tcp", title: "Транспорт TURN", options: [Option(value: false, label: "UDP"), Option(value: true, label: "TCP")], builtin: true),
             Field(key: "captcha_mode", title: "Обработка капчи", options: captcha, builtin: "auto"),
@@ -44,7 +44,7 @@ enum RelayDefaults {
                 Option(value: "doh-google", label: "DoH Google"), Option(value: "operator", label: "DNS оператора"),
             ], builtin: "yandex"),
         ]),
-        Protocol(kind: "wdttplus", title: "TARVIS (WDTT Plus)", fields: [
+        RelayKind(kind: "wdttplus", title: "TARVIS (WDTT Plus)", fields: [
             Field(key: "prefer_teams", title: "Вход", options: teams, builtin: false, hint: "Для ссылок без хешей звонков"),
             Field(key: "captcha_mode", title: "Обработка капчи", options: captcha, builtin: "auto"),
             Field(key: "tcp_only", title: "Транспорт", options: [Option(value: false, label: "UDP и TCP"), Option(value: true, label: "Только TURN/TLS, TCP и MASQUE HTTP/2")], builtin: false),
@@ -55,14 +55,14 @@ enum RelayDefaults {
             ], builtin: "firefox"),
             Field(key: "rt_masque", title: "Резерв WARP MASQUE", options: [Option(value: false, label: "Выключен"), Option(value: true, label: "Включён (принимаю условия Cloudflare)")], builtin: false),
         ]),
-        Protocol(kind: "mrtt", title: "MRTT", fields: [
+        RelayKind(kind: "mrtt", title: "MRTT", fields: [
             Field(key: "provider", title: "Вход", options: [Option(value: "vk", label: "Аккаунт VK"), Option(value: "max", label: "Аккаунт MAX"),
                                                          Option(value: "teams", label: "VK Teams (без аккаунта)")], builtin: "vk",
                   hint: "Если ссылка не называет сервис и не несёт привязку"),
             Field(key: "turn_transport", title: "Транспорт TURN", options: [Option(value: "udp", label: "UDP"), Option(value: "tcp", label: "TCP")], builtin: "udp"),
             Field(key: "srtp_mode", title: "Режим SRTP", options: srtp, builtin: "auto"),
         ]),
-        Protocol(kind: "csqtt", title: "CSQTT", fields: [
+        RelayKind(kind: "csqtt", title: "CSQTT", fields: [
             Field(key: "turn_transport", title: "Транспорт TURN", options: [Option(value: "udp", label: "UDP"), Option(value: "tcp_tls", label: "TCP/TLS")], builtin: "udp"),
             Field(key: "srtp_mode", title: "Режим SRTP", options: srtp, builtin: "auto"),
             Field(key: "obfs", title: "Обфускация", options: [Option(value: "unified", label: "Универсальная"), Option(value: "audio", label: "Аудио"), Option(value: "video", label: "Видео")], builtin: "unified"),
@@ -109,7 +109,7 @@ enum RelayDefaults {
         _ = RliosSetRelayImportDefaults(String(decoding: data, as: UTF8.self), &error)
     }
 
-    static func summary(_ protocol: Protocol) -> String {
+    static func summary(_ protocol: RelayKind) -> String {
         let parts = `protocol`.fields.compactMap { field -> String? in
             let current = value(`protocol`.kind, field)
             guard current != field.builtin, let option = field.options.first(where: { $0.value == current }) else { return nil }
@@ -146,25 +146,38 @@ struct RelayDefaultsView: View {
 }
 
 struct RelayProtocolDefaultsView: View {
-    let proto: RelayDefaults.Protocol
+    let proto: RelayDefaults.RelayKind
     @State private var values: [String: AnyHashable] = [:]
 
     var body: some View {
         Form {
             ForEach(proto.fields) { field in
-                Section {
-                    Picker(field.title, selection: Binding(get: { values[field.key] ?? RelayDefaults.value(proto.kind, field) }, set: { new in
-                        values[field.key] = new
-                        RelayDefaults.set(proto.kind, field, new)
-                    })) {
-                        ForEach(field.options, id: \.self) { Text($0.label).tag($0.value) }
-                    }
-                } footer: {
-                    if !field.hint.isEmpty { Text(field.hint) }
-                }.mobileRow()
+                section(field)
             }
         }
         .mobileForm()
         .navigationTitle(proto.title)
+    }
+
+    private func binding(_ field: RelayDefaults.Field) -> Binding<AnyHashable> {
+        Binding(
+            get: { values[field.key] ?? RelayDefaults.value(proto.kind, field) },
+            set: { (new: AnyHashable) in
+                values[field.key] = new
+                RelayDefaults.set(proto.kind, field, new)
+            })
+    }
+
+    private func section(_ field: RelayDefaults.Field) -> some View {
+        Section {
+            Picker(field.title, selection: binding(field)) {
+                ForEach(field.options, id: \.self) { (option: RelayDefaults.Option) in
+                    Text(option.label).tag(option.value)
+                }
+            }
+        } footer: {
+            Text(field.hint)
+        }
+        .mobileRow()
     }
 }
