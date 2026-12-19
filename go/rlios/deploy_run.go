@@ -394,8 +394,12 @@ func (r *deployRun) run(uninstall bool) (string, error) {
 	}
 	if r.s["kind"] == "wdttplus" {
 		// WDTT Plus's install keeps its own rollback and data checks (WdttPlusDeploySafety/WdttPlusExit, ~5.6k
-		// lines on Android): not ported yet, and a plain run of its deploy.sh could lose clients.
-		return "", errors.New("Установка WDTT Plus из iOS пока недоступна: используйте Rawline на Android или компьютере")
+		// lines on Android): not ported, and a plain run of its deploy.sh could lose clients. iOS attaches to a
+		// server installed elsewhere instead: the host key is trusted here and the main password checked by its admin.
+		if uninstall {
+			return "", errors.New("Удаление WDTT Plus из iOS недоступно: используйте Rawline на Android или компьютере")
+		}
+		return r.attachWdttPlus()
 	}
 	r.update(1, "Подключение")
 	if err := r.connect(); err != nil {
@@ -749,4 +753,46 @@ func (r *deployRun) olcrtc(uninstall bool) (string, error) {
 	s["installed"], s["config"] = "true", link
 	r.update(100, "Установка завершена")
 	return link, nil
+}
+
+// attachWdttPlus checks an installed WDTT Plus server (`wdtt-server admin list` with the main password) and
+// marks it installed, so its admin screens work; the profile link is its first active access.
+func (r *deployRun) attachWdttPlus() (string, error) {
+	r.update(5, "Подключение")
+	if err := r.connect(); err != nil {
+		return "", err
+	}
+	defer r.client.Close()
+	r.update(50, "Проверка главного пароля")
+	request, _ := json.Marshal(map[string]any{"main_password": r.s["password"], "args": []string{"list"}})
+	root, input, err := rootStdinPlan("/usr/local/bin/wdtt-server admin --config-dir /etc/wdtt --request-stdin",
+		r.sudoPassword(), string(request)+"\n", "sh")
+	if err != nil {
+		return "", err
+	}
+	_, out, err := r.exec(root, 45*time.Second, true, strings.NewReader(input))
+	if err != nil {
+		return "", err
+	}
+	answer, err := wdttPlusAnswer(out)
+	if err != nil {
+		return "", err
+	}
+	srv, _ := answer["server"].(map[string]any)
+	if srv == nil {
+		srv = map[string]any{}
+	}
+	config := ""
+	list, _ := answer["passwords"].([]any)
+	for _, item := range list {
+		if a, ok := item.(map[string]any); ok && str(a["status"]) == "active" {
+			if config = wdttPlusAccessLink(r.s, srv, a); config != "" {
+				break
+			}
+		}
+	}
+	r.s["installed"], r.s["config"] = "true", config
+	r.log(fmt.Sprintf("Сервер WDTT Plus подключён: доступов %d.", len(list)))
+	r.update(100, "Готово")
+	return config, nil
 }

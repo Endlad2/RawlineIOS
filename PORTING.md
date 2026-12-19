@@ -178,7 +178,7 @@ sing-box и Xray с ними собираются, CI проверяет кон�
 | DNS-настройки | `ui/settings`, `DnsServerSuggestions.kt` | `SettingsView` | 🟡 |
 | Статистика, соединения, графики | `bg/LiveStats.kt`, `ui/CurrentConnectionsFragment.kt`, `LiveGraphsFragment.kt` | clash API на 127.0.0.1:19190 с секретом установки: трафик, соединения (закрытие), график — `App/Stats.swift` | 🟡 |
 | Журнал | `ui/LogcatFragment.kt` | файл в App Group, `LogView` | 🟡 |
-| Деплой сервера по SSH (MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn), управление клиентами, QR | `deploy/*` (~8,8 тыс. строк Kotlin, из них WDTT Plus Exit — 4,4 тыс.), `ui/Deploy*`, `*ClientsActivity.kt` | Go-SSH (`golang.org/x/crypto/ssh`) в фреймворке, экраны SwiftUI | 🟡 `go/rlios/deploy*.go` + `App/Deploy.swift`: установка и удаление qWDTT, CSQTT, MRTT, FreeTurn, olcRTC (ключ хоста до отправки пароля, sudo через stdin, установщики по SHA-256, автопорты, откат qWDTT), клиенты FreeTurn; серверы в Keychain. Админка qWDTT/MRTT (`deploy_admin.go`, пиннинг сертификата, MRTT через SSH): доступы, устройства, срок, ссылки; подписки MRTT на несколько узлов (общий срок, токен допуска, откат при сбое — `AdminCreateSubscription`, `App/MRTTSubscriptions.swift`). Не перенесено: установка WDTT Plus (слой сохранности данных, ~5,6 тыс. строк), админка WDTT Plus | 7 |
+| Деплой сервера по SSH (MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn), управление клиентами, QR | `deploy/*` (~8,8 тыс. строк Kotlin, из них WDTT Plus Exit — 4,4 тыс.), `ui/Deploy*`, `*ClientsActivity.kt` | Go-SSH (`golang.org/x/crypto/ssh`) в фреймворке, экраны SwiftUI | 🟡 `go/rlios/deploy*.go` + `App/Deploy.swift`: установка и удаление qWDTT, CSQTT, MRTT, FreeTurn, olcRTC (ключ хоста до отправки пароля, sudo через stdin, установщики по SHA-256, автопорты, откат qWDTT), клиенты FreeTurn; серверы в Keychain. Админка qWDTT/MRTT (`deploy_admin.go`, пиннинг сертификата, MRTT через SSH): доступы, устройства, срок, ссылки; подписки MRTT на несколько узлов (общий срок, токен допуска, откат при сбое — `AdminCreateSubscription`, `App/MRTTSubscriptions.swift`). WDTT Plus: подключение установленного сервера (ключ хоста + проверка главного пароля) и админка (`deploy_wdttplus_admin.go`, `App/WdttPlusAdmin.swift`: доступы, ссылки, отвязка устройства, срок, хеши, настройки, резервные копии). QR ссылок. ⛔ установка/удаление WDTT Plus из iOS (слой сохранности данных WDTT Plus Exit, ~5,6 тыс. строк) — ставится с Android/компьютера | 7 |
 | Бэкап/восстановление, WebDAV, формат `.rwl` | `database/backup/*` | 🟡 своя копия JSON (серверы, подписки, настройки) через Share Sheet; восстановление из `.rwlbackup`/`.thrbackup` десктопа/Android (контейнер — Go `ExtractBackupDatabase`, база — системный SQLite); WebDAV (Настройки → WebDAV): та же папка, что у десктопа и Android, загрузка своей копии, список и восстановление; пароль в Keychain. запись `.rwlbackup` (база в схеме десктопа + контейнер THRN из Go) | 5 |
 | Виджет, Quick Settings tile, ярлыки | `appwidget`, `bg/TileService.kt`, `Quick*Shortcut.kt` | ✅ App Intents (Команды, Siri, кнопка действия); виджет WidgetKit (состояние, сервер, переключатель на iOS 17+); переключатель Пункта управления `ControlWidget` (iOS 18). Виджет и переключатель запускают туннель с последним собранным приложением конфигом | 5 |
 | Per-app proxy | `TunApplicationPolicy.kt`, `AppListActivity.kt` | только через MDM (§2.3.1) | ⛔ из приложения |
@@ -201,46 +201,24 @@ sing-box и Xray с ними собираются, CI проверяет кон�
 Ядро линкуется и в приложение (разбор ссылок, проверка конфига, позже тесты пинга и деплой); если размер IPA
 станет проблемой — вынести общий код во встроенный динамический фреймворк (один экземпляр на диске).
 
-## 5. Этапы
+## 5. Этапы и что осталось
 
-1. **Каркас (этот коммит).** Репозиторий, XcodeGen-проект, приложение + Network Extension, gomobile
-   `RawlineCore.xcframework` из `core/mobile` + `go/rlios`, CI на macOS (unsigned IPA), разбор основных ссылок,
-   подписок и sing-box JSON, сборка конфига, запуск ядра в расширении.
-2. **Ядро полностью.** Сделано в 2a: патчи RawlineMobile в iOS-сборке, меры по памяти (§2.1), Xray/xhttp,
-   SSR/SSH/ShadowTLS/Mieru/Snell/Juicity/TrustTunnel, тест пинга, проверка всех конфигов валидатором ядра в CI
-   (`go/rlcheck`). Сделано в 2b: `dnst://` (dnstt, VayDNS, MasterDNS), `masque://`, регистрация WARP,
-   JSON-редактор профиля, IP-тест, автообновление подписок; CI проверяет 28 типов ссылок. Осталось (этап 3):
-   формы редактора по типам, тест скорости, статистика через provider messages, `masterdns://`/`stormdns://`/
-   `slipnet://`, диалог OpenConnect. Первый запуск на устройстве, замер памяти расширения.
-   Сделано в этапе 3: Clash/YAML, импорт `.ovpn`, цепочки, автовыбор, маршрутизация (Россия напрямую, свои
-   rule-set), QR-сканер, импорт из файла; CI проверяет ядром также цепочку, автовыбор, OpenVPN и правила.
-3. **VK-транспорты (Go).** qWDTT → MRTT → WDTT Plus → CSQTT (Go) → FreeTurn → SSTP: каждый — пакет с
-   `RegisterCarrier`, вход VK/MAX, капча, TURN-аккаунты. Замер памяти на каждом.
-4. **Остальные транспорты.** olcRTC, OpenFlux, DNS-туннели (dnstun, MasterDNS, CottenDNS, Soar), SlipStream и
-   CSQTT Rust (staticlib), NaïveProxy (cronet для iOS).
-   Сделано в этапе 4: механизм carrier в туннеле (`rlios/carrier.go`): нативный транспорт стартует горутинами
-   до ядра, получает loopback-порты и SOCKS-учётку на запуск, останавливается вместе с туннелем. Первый
-   транспорт — qWDTT из Rawline `qwdtt/` (тот же коммит, что ядро): `package main` превращается в библиотеку
-   (`Run(args, stdin, stdout)`, `os.Exit`/`log.Fatal` → ошибка, а не падение расширения), модули
-   добавляются в go.mod ядра по закреплённым версиям qwdtt (общие остаются как в ядре). В расширении не
-   больше 18 воркеров (память). Капча VK: строка `CAPTCHA_SOLVE|` из транспорта → приложение показывает
-   WebView (тот же перехват `success_token`, что `MobileCaptchaController`) → `CAPTCHA_RESULT|`; домены VK
-   на это время идут напрямую. CI проверяет конфиг qWDTT ядром и запуск qwdtt в процессе (`go/qwdttcheck`).
-   Сделано в 4b: общий патчер «программа → библиотека» (`go/patches/carrierpatch.py`), SSTP, FreeTurn,
-   olcRTC, OpenFlux, OpenFlux Key, CottenDNS, Soar, MRTT — все в процессе, из тех же коммитов, что собирает
-   RawlineMobile; ссылки `stormdns://`, старые `wdtt://`; уведомление о капче в фоне. CI собирает каждый
-   транспорт под iOS и Linux и запускает его с неверным конфигом (`go/carriercheck`), а также проверяет, сколько
-   кучи держат init всех пакетов (не больше 12 МБ). Затем: WDTT Plus (TARVIS), MDTT для привязок MRTT, пинг и
-   IP-тест нативных профилей, AIVPN (Rust, iOS-ядро апстрима), CSQTT (три версии) и SlipStream (Rust,
-   динамические frameworks). Осталось: S3 Bypass (форк Xray).
-5. **Остальное.** Сделано: аккаунты VK (девять слотов, выбор на профиль, токен при подключении), резервная
-   копия JSON, восстановление из `.rwlbackup`, WebDAV, App Intents, виджет и переключатель Пункта управления,
-   английская локализация. Осталось: MAX, запись `.rwlbackup`, TestFlight (нужны аккаунт разработчика и подпись).
-6. **Rust-транспорты и проверка на устройстве.** Сделано: AIVPN, CSQTT/CSQTTR, SlipStream (сборка в CI).
-   Осталось: проверка на iPhone (повторное подключение в том же процессе, остановка, память каждого транспорта).
-7. **Деплой по SSH.** Сделано: движок на Go-SSH и экраны SwiftUI для qWDTT, CSQTT, MRTT, FreeTurn (с клиентами)
-   и olcRTC. Осталось: WDTT Plus (установка с сохранением клиентов, выход, клиенты), админка qWDTT и MRTT
-   (конфиги, аккаунты VK/MAX на сервере), QR.
+Этапы 1–7 (ядро и туннель, ссылки и редактор, VK-транспорты, остальные транспорты, аккаунты и бэкапы,
+Rust-транспорты, деплой по SSH) выполнены: всё из таблиц §3 со статусом ✅/🟡 собирается в CI
+(ядро, каждый транспорт под iOS и Linux, приложение). Подробности — в истории коммитов ветки `dev`.
+
+**Осталось (сводка всех ⏳/⛔ выше):**
+
+| Что | Почему | Кто |
+|---|---|---|
+| Проверка на iPhone: подключение каждого транспорта, переподключение, память расширения | на Windows и в CI нет устройства | пользователь (сборка подписью разработчика) |
+| TestFlight / подпись | нужен аккаунт Apple Developer | пользователь |
+| Автоматическая ротация аккаунтов VK/MAX между сессиями | на Android — общий пул процессов; на iOS туннель и приложение — разные процессы | ⏳ |
+| Источник хешей WDTT Plus «аккаунт/авто» | требует входа VK внутри TARVIS | ⏳ |
+| Установка/удаление WDTT Plus с iOS | слой сохранности данных ~5,6 тыс. строк; подключение и админка — есть | ⛔ (с Android/ПК) |
+| Скрытая (headless) капча в расширении | WebKit не помещается в лимит памяти Network Extension; автопопытка — в окне приложения | ⛔ |
+| Per-app VPN | только MDM (§2.3.1) | ⛔ |
+| Загрузка ядер / своё обновление | App Store 2.5.2 | ⛔ |
 
 ## 6. Как добавить нативный транспорт
 

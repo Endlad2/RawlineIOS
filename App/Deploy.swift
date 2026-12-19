@@ -158,6 +158,10 @@ struct DeployEditorView: View {
                     Text(config).font(.caption.monospaced()).textSelection(.enabled).lineLimit(4)
                     Button("Скопировать") { UIPasteboard.general.string = config }
                     Button("Добавить профиль") { Task { await store.importText(config) } }
+                    if let qr = QRCodes.make(config) {
+                        Image(uiImage: qr).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 240)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
             if ["qwdtt", "mrtt"].contains(kind), server["installed"] == "true", (server["adminPin"] ?? "").hasPrefix("sha256/") {
@@ -168,6 +172,11 @@ struct DeployEditorView: View {
                     }
                 }
             }
+            if kind == "wdttplus", server["installed"] == "true" {
+                Section {
+                    NavigationLink("Доступы WDTT Plus") { WdttPlusAdminView(server: server) }
+                }
+            }
             if kind == "freeturn", server["installed"] == "true" {
                 Section {
                     NavigationLink("Клиенты FreeTurn") { FreeturnClientsView(server: server) }
@@ -175,9 +184,10 @@ struct DeployEditorView: View {
             }
             Section {
                 Button("Сохранить") { save() }
-                Button(server["installed"] == "true" ? "Переустановить" : "Установить") { start(uninstall: false) }
+                Button(kind == "wdttplus" ? "Подключить установленный сервер"
+                       : server["installed"] == "true" ? "Переустановить" : "Установить") { start(uninstall: false) }
                     .disabled(DeployRunner.active)
-                if server["installed"] == "true" {
+                if server["installed"] == "true", kind != "wdttplus" {
                     Button("Удалить с VPS", role: .destructive) { confirmRemove = true }.disabled(DeployRunner.active)
                 }
             } footer: {
