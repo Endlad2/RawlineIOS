@@ -336,6 +336,7 @@ struct RouteRuleEditor: View {
             lines("Регулярные выражения", "^ads\\.", $rule.domainRegex)
             lines("IP и подсети", "1.2.3.0/24", $rule.ipCIDR)
             Section { Toggle("Частные адреса (LAN)", isOn: $rule.ipIsPrivate) }.mobileRow()
+            appsSection
             lines("Списки правил", "geosite-youtube, geoip-ru", $rule.ruleSet)
             lines("Порты", "443 или 1000:2000", $rule.port)
             Section("Сеть и протокол") {
@@ -359,6 +360,29 @@ struct RouteRuleEditor: View {
             ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) { Button("Готово") { save(rule); dismiss() } }
         }
+    }
+
+    /// Apps by their sites: iOS gives a VPN no way to tell which app opened a connection (per-app VPN needs
+    /// MDM-managed apps), so an app is matched by the SagerNet geosite/geoip lists of its services, as
+    /// Shadowrocket and Stash users do.
+    private var appsSection: some View {
+        Section {
+            ForEach(AppSites.all, id: \.name) { app in
+                Toggle(app.name, isOn: Binding(get: { app.tags.allSatisfy(rule.ruleSet.contains) }, set: { on in
+                    rule.ruleSet.removeAll { app.tags.contains($0) }
+                    rule.ipCIDR.removeAll { app.cidrs.contains($0) }
+                    if on {
+                        rule.ruleSet += app.tags
+                        rule.ipCIDR += app.cidrs
+                    }
+                }))
+            }
+        } header: {
+            Text("Приложения")
+        } footer: {
+            Text("iOS не сообщает VPN, какое приложение открыло соединение (раздельный VPN по приложениям работает только на устройствах под управлением MDM). Поэтому приложение узнаётся по адресам его сервисов: списки скачиваются напрямую при подключении.")
+        }
+        .mobileRow()
     }
 
     private func lines(_ title: LocalizedStringKey, _ hint: String, _ values: Binding<[String]>) -> some View {
@@ -475,4 +499,37 @@ struct RouteTesterView: View {
             error = e.localizedDescription
         }
     }
+}
+
+/// Popular apps and the SagerNet sing-geosite / sing-geoip lists that cover their services.
+enum AppSites {
+    struct App {
+        let name: String
+        let tags: [String]
+        /// Address ranges for apps that connect by IP (Telegram's published cidr.txt).
+        var cidrs: [String] = []
+    }
+
+    static let all: [App] = [
+        App(name: "Telegram", tags: ["geosite-telegram"], cidrs: [
+            "91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22",
+            "91.105.192.0/23", "149.154.160.0/20", "185.76.151.0/24",
+            "2001:67c:4e8::/48", "2001:b28:f23c::/48", "2001:b28:f23d::/48", "2001:b28:f23f::/48", "2a0a:f280::/32",
+        ]),
+        App(name: "YouTube", tags: ["geosite-youtube"]),
+        App(name: "Instagram", tags: ["geosite-instagram"]),
+        App(name: "Facebook", tags: ["geosite-facebook"]),
+        App(name: "WhatsApp", tags: ["geosite-whatsapp"]),
+        App(name: "X (Twitter)", tags: ["geosite-twitter"]),
+        App(name: "TikTok", tags: ["geosite-tiktok"]),
+        App(name: "Discord", tags: ["geosite-discord"]),
+        App(name: "ChatGPT", tags: ["geosite-openai"]),
+        App(name: "Netflix", tags: ["geosite-netflix"]),
+        App(name: "Spotify", tags: ["geosite-spotify"]),
+        App(name: "Google", tags: ["geosite-google"]),
+        App(name: "GitHub", tags: ["geosite-github"]),
+        App(name: "Steam", tags: ["geosite-steam"]),
+        App(name: "Apple", tags: ["geosite-apple"]),
+        App(name: "Microsoft", tags: ["geosite-microsoft"]),
+    ]
 }
