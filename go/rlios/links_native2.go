@@ -125,17 +125,58 @@ func parseOlcRTC(link string) (Profile, error) {
 		spec = strings.TrimSpace(spec[:b])
 	}
 	transport, ok := olcTransports[strings.ToLower(spec)]
-	if !ok || !olcProviders[provider] {
-		return Profile{}, fmt.Errorf("olcrtc provider %q or transport %q is not supported", provider, spec)
+	if !ok {
+		return Profile{}, fmt.Errorf("olcrtc transport %q is not supported", spec)
 	}
 	cfg["transport"] = transport
+	return olcProfile(cfg, label)
+}
+
+// parseOlcRTCJSON reads RawlineMobile's olcRTC profile JSON, the only form that carries an account token
+// (MAX, WB Stream DataChannel), a channel or a resolver.
+func parseOlcRTCJSON(obj map[string]any) (Profile, error) {
+	cfg := map[string]any{"provider": "jitsi", "transport": "datachannel", "dns": "8.8.8.8:53", "device_id": newDeviceID()}
+	for k, v := range obj {
+		switch k {
+		case "type", "name", "tag", "socks", "socks_user", "socks_pass":
+		case "options":
+			if m, ok := v.(map[string]any); ok {
+				opts := map[string]any{}
+				for ok, ov := range m {
+					opts[strings.ToLower(ok)] = strings.TrimSpace(fmt.Sprint(ov))
+				}
+				cfg["options"] = opts
+			}
+		default:
+			cfg[k] = v
+		}
+	}
+	for _, k := range []string{"provider", "transport"} {
+		cfg[k] = strings.ToLower(strings.TrimSpace(str(cfg[k])))
+	}
+	if t, ok := olcTransports[str(cfg["transport"])]; ok {
+		cfg["transport"] = t
+	}
+	return olcProfile(cfg, firstNonEmpty(str(obj["name"]), str(obj["tag"])))
+}
+
+func olcProfile(cfg map[string]any, label string) (Profile, error) {
+	provider, transport, room, key := str(cfg["provider"]), str(cfg["transport"]), str(cfg["room"]), str(cfg["key"])
+	if !olcProviders[provider] {
+		return Profile{}, fmt.Errorf("olcrtc provider %q is not supported", provider)
+	}
 	switch {
 	case (provider == "vkcalls" || provider == "vkteams" || provider == "mtslink" || provider == "dion") && transport != "vp8channel",
 		(provider == "salutejazz" || provider == "max" || provider == "ktalk") && transport != "datachannel",
 		provider == "telemost" && (transport == "datachannel" || transport == "seichannel"):
 		return Profile{}, fmt.Errorf("olcrtc: %s does not carry %s", provider, transport)
-	case provider == "max" || (provider == "wbstream" && transport == "datachannel"):
-		return Profile{}, errors.New("olcrtc: this provider needs an account token, which a link does not carry")
+	case (provider == "max" || (provider == "wbstream" && transport == "datachannel")) && strings.TrimSpace(str(cfg["token"])) == "":
+		return Profile{}, errors.New("olcrtc: this provider needs an account token: import the profile as JSON with \"token\"")
+	}
+	if dns := str(cfg["dns"]); dns != "" {
+		if h, p, err := net.SplitHostPort(dns); err != nil || h == "" || p == "" {
+			return Profile{}, errors.New("olcrtc: bad dns")
+		}
 	}
 	if room == "" || !hex64.MatchString(key) {
 		return Profile{}, errors.New("olcrtc link needs a room and a 64-hex key")

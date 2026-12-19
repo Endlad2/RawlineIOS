@@ -951,6 +951,14 @@ func parseJSON(text string) ([]Profile, error) {
 			continue
 		}
 		typ, _ := obj["type"].(string)
+		if typ == "olcrtc" {
+			p, err := parseOlcRTCJSON(obj)
+			if err != nil {
+				return nil, err
+			}
+			profiles = append(profiles, p)
+			continue
+		}
 		if typ == "s3bypass" {
 			name, _ := obj["name"].(string)
 			p, err := s3BypassProfile(firstNonEmpty(name, str(obj["tag"])), obj)

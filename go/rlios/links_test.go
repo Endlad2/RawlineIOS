@@ -380,3 +380,18 @@ func TestResolverRanges(t *testing.T) {
 		t.Fatal("too large MasterDNS range accepted")
 	}
 }
+
+func TestOlcRTCTokenJSON(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	if _, err := ParseLink("olcrtc://max?dc@room1#" + key); err == nil {
+		t.Fatal("MAX link without a token accepted")
+	}
+	ps, err := ParseText(`{"type":"olcrtc","name":"M","provider":"max","transport":"datachannel","room":"room1","key":"` + key + `","token":"t0k"}`)
+	if err != nil || len(ps) != 1 || ps[0].Type != "olcrtc" || ps[0].Carrier["token"] != "t0k" || !ps[0].TCPOnly || ps[0].Name != "M" {
+		t.Fatal(ps, err)
+	}
+	ps, err = ParseText(`{"type":"olcrtc","provider":"wbstream","transport":"dc","room":"r","key":"` + key + `","token":"x"}`)
+	if err != nil || ps[0].TCPOnly {
+		t.Fatal(ps, err)
+	}
+}
