@@ -30,11 +30,11 @@ struct ProfileFormFields: View {
         case .toggle:
             Toggle(field.label, isOn: Binding(
                 get: { (Self.value(object, field.path) as? Bool) ?? false },
-                set: { write(field, $0 ? true : nil) }))
+                set: { write(field, $0 ? true as Any? : nil) }))
         case .choice(let options):
             Picker(field.label, selection: Binding(
                 get: { Self.value(object, field.path).map { "\($0)" } ?? "" },
-                set: { write(field, $0.isEmpty ? nil : $0) })) {
+                set: { write(field, $0.isEmpty ? nil : $0 as Any?) })) {
                     Text("—").tag("")
                     ForEach(options, id: \.self) { Text($0).tag($0) }
                 }
@@ -46,11 +46,11 @@ struct ProfileFormFields: View {
         case .secret:
             SecureField(field.label, text: Binding(
                 get: { (Self.value(object, field.path) as? String) ?? "" },
-                set: { write(field, $0.isEmpty ? nil : $0) }))
+                set: { write(field, $0.isEmpty ? nil : $0 as Any?) }))
         case .text:
             TextField(field.label, text: Binding(
                 get: { (Self.value(object, field.path) as? String) ?? "" },
-                set: { write(field, $0.isEmpty ? nil : $0) }))
+                set: { write(field, $0.isEmpty ? nil : $0 as Any?) }))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
         }
@@ -88,7 +88,7 @@ struct ProfileFormFields: View {
         }
         var child = object[first] as? [String: Any] ?? [:]
         set(&child, Array(path.dropFirst()), value)
-        object[first] = child.isEmpty ? nil : child
+        object[first] = child.isEmpty ? nil : child as Any?
     }
 
     // MARK: Fields per type
