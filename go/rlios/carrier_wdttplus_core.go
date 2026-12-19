@@ -3,20 +3,48 @@
 package rlios
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
+	"RawlineCore/carriers/qwdtt"
 	"RawlineCore/carriers/wdttplus"
 )
 
 // WDTT Plus (TARVIS) runs its own go_client as its app runs it: flags, then the hashes and password on
 // stdin as START_CONFIG (RawlineMobile's WdttPlus.privateConfig and CarrierProcess).
 func init() {
-	registerLaunch("wdttplus", wdttplus.Run, wdttPlusLaunch)
+	RegisterCarrier("wdttplus", func() Carrier {
+		return &programCarrier{kind: "wdttplus", run: wdttplus.Run, launch: wdttPlusLaunch, prepare: wdttPlusAccount}
+	})
+}
+
+// wdttPlusAccount serves a bound VK/MAX account's TURN on loopback to the client, as RawlineMobile's
+// TurnAccountHelper does with `libqwdtt.so -turn-account-config`; the client finds it through the environment
+// (Rawline desktop's prepare_wdttplus_account.py patch). One WDTT Plus runs per tunnel, so the variables are its own.
+func wdttPlusAccount(ctx context.Context, cfg map[string]any) (func(), error) {
+	account, ok := cfg["turn_account"].(map[string]any)
+	if !ok {
+		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
+		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
+		return func() {}, nil
+	}
+	data, _ := json.Marshal(account)
+	address, key, err := qwdtt.ServeAccountTURN(ctx, data)
+	if err != nil {
+		return nil, fmt.Errorf("Аккаунт не выдал TURN для WDTT Plus: %w", err)
+	}
+	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_URL", address)
+	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_KEY", key)
+	return func() {
+		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
+		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
+	}, nil
 }
 
 func wdttPlusLaunch(cfg map[string]any) ([]string, string, error) {
@@ -29,11 +57,19 @@ func wdttPlusLaunch(cfg map[string]any) ([]string, string, error) {
 		}
 	}
 	password, device := str(cfg["password"]), str(cfg["device_id"])
+	// Workers: two groups of nine at most in the extension (qWDTT's cap).
+	workers := min(18, max(9, int(num(cfg["workers"]))/9*9))
+	_, account := cfg["turn_account"].(map[string]any)
+	if account {
+		// With the bound account, one call per nine workers, named as the desktop bridge names them (accountGroups).
+		hashes = nil
+		for i := 1; i <= (workers+8)/9; i++ {
+			hashes = append(hashes, "account-group-"+strconv.Itoa(i))
+		}
+	}
 	if len(hashes) == 0 || password == "" || device == "" || strings.ContainsAny(password+device, "\r\n") {
 		return nil, "", errors.New("wdttplus: the profile needs its VK hashes, password and device id")
 	}
-	// The extension's memory: two groups of nine workers at most (qWDTT's cap).
-	workers := min(18, max(9, int(num(cfg["workers"]))/9*9))
 	boolFlag := func(key string, def bool) string {
 		if v, ok := cfg[key].(bool); ok {
 			return strconv.FormatBool(v)

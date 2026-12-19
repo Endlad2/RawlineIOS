@@ -25,12 +25,16 @@ type programCarrier struct {
 	// launch, when set, turns the config into flags and a first stdin line instead of a config file
 	// (WDTT Plus: flags plus START_CONFIG|<base64url JSON>, as RawlineMobile's CarrierProcess starts it).
 	launch func(cfg map[string]any) (args []string, first string, err error)
+	// prepare, when set, starts what the transport needs beside it (WDTT Plus: the bound account's TURN helper);
+	// its stop runs when the transport ends.
+	prepare func(ctx context.Context, cfg map[string]any) (stop func(), err error)
 
 	access   sync.Mutex
 	control  *io.PipeWriter
 	finished chan struct{}
 	result   error
 	file     string
+	stopAux  func()
 }
 
 func registerProgram(kind string, run func([]string, io.Reader, io.Writer) error, args func(string) []string, adjust func(map[string]any)) {
@@ -63,6 +67,24 @@ func (c *programCarrier) Start(ctx context.Context, spec CarrierSpec, log func(s
 	cfg := spec.PrivateConfig()
 	if c.adjust != nil {
 		c.adjust(cfg)
+	}
+	if c.prepare != nil {
+		aux, cancel := context.WithCancel(context.Background())
+		stop, err := c.prepare(aux, cfg)
+		if err != nil {
+			cancel()
+			return err
+		}
+		c.access.Lock()
+		c.stopAux = func() { stop(); cancel() }
+		c.access.Unlock()
+		launched := false
+		defer func() {
+			if !launched {
+				c.endAux()
+			}
+		}()
+		defer func() { launched = c.finished != nil }()
 	}
 	var launchArgs []string
 	var first string
@@ -113,6 +135,7 @@ func (c *programCarrier) Start(ctx context.Context, spec CarrierSpec, log func(s
 			}
 			log("transport stopped: " + err.Error())
 		}
+		c.endAux()
 		close(finished)
 	}()
 	go func() {
@@ -175,4 +198,15 @@ func (c *programCarrier) Close() error {
 	}
 	_ = control.Close()
 	return err
+}
+
+// endAux stops what prepare started, once.
+func (c *programCarrier) endAux() {
+	c.access.Lock()
+	stop := c.stopAux
+	c.stopAux = nil
+	c.access.Unlock()
+	if stop != nil {
+		stop()
+	}
 }

@@ -179,10 +179,8 @@ struct ProfilesView: View {
                                 Menu {
                                     Button("Как в профиле (аккаунт или хеши)") { VKAccountChoice.set(nil, for: profile) }
                                     Button("VK Teams — гостевые звонки") { VKAccountChoice.set(0, for: profile) }
-                                    if profile.json.contains("\"account\":\"vk\"") {
-                                        ForEach(VKAccountStore.linked, id: \.slot) { store in
-                                            Button(store.title) { VKAccountChoice.set(store.slot, for: profile) }
-                                        }
+                                    ForEach(VKAccountStore.linked, id: \.slot) { store in
+                                        Button(store.title) { VKAccountChoice.set(store.slot, for: profile) }
                                     }
                                 } label: { Label("Звонки VK", systemImage: "person.crop.circle") }
                             }

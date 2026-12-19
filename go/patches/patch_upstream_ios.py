@@ -60,6 +60,10 @@ def wdttplus_hook(stage: Path, client: Path):
     spec.loader.exec_module(module)
     module.prepare("wdttplus", stage)
     shutil.copyfile(vendored / "netstack_tuning.go", stage / "netstack_tuning.go")
+    # Rawline desktop's account patch: TURN of a bound VK/MAX account from the loopback helper (qwdtt.ServeAccountTURN),
+    # as WdttPlus.privateConfig's turn_account asks for (RawlineMobile's TurnAccountHelper).
+    account = Path(__file__).resolve().parents[2] / "third_party" / "rawline-desktop" / "prepare_wdttplus_account.py"
+    subprocess.run([sys.executable, str(account), str(stage)], check=True)
     # go_client replaces wdtt.local/pathprobe with the checkout's ../pathprobe: it comes along as a subpackage.
     shutil.copytree(upstream.parent / "pathprobe", stage / "pathprobe", ignore=shutil.ignore_patterns("*_test.go"))
 

@@ -70,6 +70,14 @@ final class VPNController: ObservableObject {
                 fields["account"] = "teams"
                 profileJSON = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
             }
+            // A lab account chosen in the profile menu: the transport takes TURN from that account's calls
+            // (RawlineMobile's AccountLab.turnAccount; WDTT Plus through the loopback helper).
+            if let n = VKAccountChoice.slot(for: profile), n > 0,
+               var fields = (try? JSONSerialization.jsonObject(with: Data(profileJSON.utf8))) as? [String: Any],
+               VKAccountChoice.teamsTypes.contains(fields["type"] as? String ?? "") {
+                fields["account"] = "vk"
+                profileJSON = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+            }
             // The routing the server's subscription provides, unless the user turned it off.
             if let group = profile.group, let sub = ProfileDatabase.load().subscriptions.first(where: { $0.id.uuidString == group }),
                sub.useRoute != false, let route = sub.route,
