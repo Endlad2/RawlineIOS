@@ -160,6 +160,11 @@ struct DeployEditorView: View {
                     Button("Добавить профиль") { Task { await store.importText(config) } }
                 }
             }
+            if ["qwdtt", "mrtt"].contains(kind), server["installed"] == "true", (server["adminPin"] ?? "").hasPrefix("sha256/") {
+                Section {
+                    NavigationLink("Доступы и устройства") { AdminAccessView(server: server) }
+                }
+            }
             if kind == "freeturn", server["installed"] == "true" {
                 Section {
                     NavigationLink("Клиенты FreeTurn") { FreeturnClientsView(server: server) }
@@ -487,6 +492,137 @@ struct FreeturnClientsView: View {
             let result = list, note = text
             await MainActor.run {
                 clients = result
+                message = note
+                loading = false
+            }
+        }
+    }
+}
+
+/// The qWDTT / MRTT admin panel (RawlineMobile's QwdttAdmin): access passwords with device limits, expiry,
+/// traffic and bound devices; a qWDTT access gives its qwdtt:// link.
+struct AdminAccessView: View {
+    let server: [String: String]
+    @State private var accesses: [[String: Any]] = []
+    @State private var loading = false
+    @State private var message: String?
+    @State private var label = ""
+    @State private var hashes = ""
+    @State private var days = 30
+    @State private var devices = 1
+
+    private var isMRTT: Bool { server["kind"] == "mrtt" }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(accesses.indices, id: \.self) { i in
+                    row(accesses[i])
+                }
+            } footer: {
+                if let message { Text(message) }
+            }
+            Section("Новый доступ") {
+                TextField("Имя", text: $label)
+                if !isMRTT {
+                    TextField("Хеши VK через запятую", text: $hashes)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                Stepper("Дней: \(days == 0 ? "без срока" : "\(days)")", value: $days, in: 0...3650, step: days < 30 ? 1 : 30)
+                Stepper("Устройств: \(devices)", value: $devices, in: 1...50)
+                Button("Создать") {
+                    let (l, h, d, n) = (label, hashes, days, devices)
+                    call {
+                        var error: NSError?
+                        let out = RliosAdminCreate(json, l, h, d, n, &error)
+                        if let error { throw error }
+                        if let link = Self.decode(out)?["link"] as? String, !link.isEmpty { await MainActor.run { UIPasteboard.general.string = link } }
+                    }
+                    label = ""
+                }.disabled(loading || (!isMRTT && hashes.isEmpty))
+            }
+        }
+        .navigationTitle("Доступы")
+        .overlay { if loading { ProgressView() } }
+        .refreshable { call {} }
+        .task { call {} }
+    }
+
+    @ViewBuilder private func row(_ a: [String: Any]) -> some View {
+        let password = a["password"] as? String ?? ""
+        let title = (a["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? password
+        let off = a["is_deactivated"] as? Bool ?? false
+        let expires = (a["expires_at"] as? NSNumber)?.int64Value ?? 0
+        let devicesUsed = (a["device_ids"] as? [String])?.count ?? 0
+        let traffic = ((a["down_bytes"] as? NSNumber)?.int64Value ?? 0) + ((a["up_bytes"] as? NSNumber)?.int64Value ?? 0)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).strikethrough(off)
+            Text("Устройств \(devicesUsed)/\(a["max_devices"] as? Int ?? 1) · \(ByteCountFormatter.string(fromByteCount: traffic, countStyle: .binary))"
+                 + (expires > 0 ? " · до " + Date(timeIntervalSince1970: TimeInterval(expires)).formatted(date: .abbreviated, time: .omitted) : ""))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .contextMenu {
+            if let link = a["link"] as? String, !link.isEmpty {
+                Button { UIPasteboard.general.string = link } label: { Label("Копировать ссылку", systemImage: "doc.on.doc") }
+            }
+            Button(off ? "Включить" : "Выключить") {
+                call {
+                    var error: NSError?
+                    _ = RliosAdminSetActive(json, password, off, &error)
+                    if let error { throw error }
+                }
+            }
+            Button("Продлить на 30 дней") {
+                call {
+                    var error: NSError?
+                    _ = RliosAdminUpdate(json, password, #"{"days":30}"#, &error)
+                    if let error { throw error }
+                }
+            }
+            ForEach(a["device_ids"] as? [String] ?? [], id: \.self) { device in
+                Button("Отвязать \(device.prefix(8))…") {
+                    call {
+                        var error: NSError?
+                        _ = RliosAdminUnbind(json, password, device, &error)
+                        if let error { throw error }
+                    }
+                }
+            }
+            Button("Удалить", role: .destructive) {
+                call {
+                    var error: NSError?
+                    _ = RliosAdminDelete(json, password, &error)
+                    if let error { throw error }
+                }
+            }
+        }
+    }
+
+    private var json: String { DeployStore.json(server) }
+
+    static func decode(_ text: String) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+
+    /// Runs an admin call off the main thread, then reloads the list.
+    private func call(_ action: @escaping () async throws -> Void) {
+        loading = true
+        let json = self.json
+        Task.detached {
+            var text: String?
+            var list: [[String: Any]] = []
+            do {
+                try await action()
+                var error: NSError?
+                let raw = RliosAdminList(json, &error)
+                if let error { throw error }
+                list = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [[String: Any]] ?? []
+            } catch {
+                text = error.localizedDescription
+            }
+            let result = list, note = text
+            await MainActor.run {
+                accesses = result
                 message = note
                 loading = false
             }

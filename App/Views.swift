@@ -102,6 +102,7 @@ struct ProfilesView: View {
     @State private var editing: EditorTarget?
     @State private var testingServer: StoredProfile?
     @State private var checkingHashes: StoredProfile?
+    @State private var sharingQR: StoredProfile?
     @State private var choosingWarp = false
     @State private var buildingGroup = false
     @State private var scanning = false
@@ -165,6 +166,7 @@ struct ProfilesView: View {
                             }
                             if let link = profile.link {
                                 Button { UIPasteboard.general.string = link } label: { Label("Копировать ссылку", systemImage: "doc.on.doc") }
+                                Button { sharingQR = profile } label: { Label("QR-код", systemImage: "qrcode") }
                             }
                             if VKAccountChoice.teamsTypes.contains(profile.type) {
                                 Menu {
@@ -253,6 +255,7 @@ struct ProfilesView: View {
                 }
             }
             .sheet(item: $checkingHashes) { HashCheckView(profile: $0) }
+            .sheet(item: $sharingQR) { ServerQRView(profile: $0) }
             .sheet(item: $testingServer) { profile in
                 ServerTestsView(profile: profile).environmentObject(store)
             }
@@ -543,5 +546,41 @@ enum QRCodes {
               let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
         else { return [] }
         return detector.features(in: image).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+    }
+
+    /// A QR code of text (a share link), sharp at any size; nil when the text is too long for one.
+    static func make(_ text: String) -> UIImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+/// A server's link as a QR code to scan on another device (RawlineMobile's QR share).
+struct ServerQRView: View {
+    let profile: StoredProfile
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                if let link = profile.link, let image = QRCodes.make(link) {
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+                        .padding().background(Color.white).cornerRadius(12).padding()
+                    Text("Ссылка даёт полный доступ к серверу: показывайте код только своим устройствам.")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal)
+                    ShareLink(item: link) { Label("Поделиться ссылкой", systemImage: "square.and.arrow.up") }
+                } else {
+                    Text("Ссылка слишком длинная для QR-кода или её нет.").foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .navigationTitle(profile.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+        }
     }
 }
