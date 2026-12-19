@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"RawlineCore/carriers/freeturn"
+	"RawlineCore/carriers/mrtt"
 	"RawlineCore/carriers/qwdtt"
 	"RawlineCore/carriers/sstp"
 )
@@ -20,6 +21,8 @@ const extensionQwdttWorkers = 18
 const extensionFreeturnStreams = 8
 
 func init() {
+	// MRTT's go_client with Rawline's launch file (script/prepare_mrtt.py); its workers share qWDTT's cap.
+	registerProgram("mrtt", mrtt.Run, configFlag("-config"), func(cfg map[string]any) { capInt(cfg, "workers", 18) })
 	registerProgram("qwdtt", qwdtt.Run, configFlag("-config"), func(cfg map[string]any) {
 		capInt(cfg, "workers", extensionQwdttWorkers)
 	})

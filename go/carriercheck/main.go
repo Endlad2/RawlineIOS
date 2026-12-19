@@ -16,6 +16,7 @@ import (
 
 	cottendns "RawlineCore/carriers/cottendns/cmd/rawline-cottendns"
 	"RawlineCore/carriers/freeturn"
+	"RawlineCore/carriers/mrtt"
 	olcrtc "RawlineCore/carriers/olcrtc/cmd/rawline-olcrtc"
 	openflux "RawlineCore/carriers/openflux/mobile/cmd/rawline-openflux"
 	openfluxkey "RawlineCore/carriers/openfluxkey/cmd/rawline-openfluxkey"
@@ -110,6 +111,13 @@ func main() {
 		} else {
 			fmt.Printf("ok   %s: %v\n", name, err)
 		}
+	}
+	// MRTT reads -config: without a peer, a password and an account it must refuse to start.
+	if err := run(mrtt.Run, "-config", map[string]any{"socks": "127.0.0.1:1"}); err == nil {
+		fmt.Println("FAIL mrtt: started without a peer")
+		fail = true
+	} else {
+		fmt.Printf("ok   mrtt: %v\n", err)
 	}
 	if fail {
 		os.Exit(1)

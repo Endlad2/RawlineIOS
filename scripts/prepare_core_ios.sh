@@ -63,9 +63,13 @@ fetch_upstream() { # <dir> <url> <commit>
   fi
   test "$(git -C "$1" rev-parse HEAD)" = "$3"
 }
-while read -r name url commit; do
+# MRTT's go_client takes Rawline's own launch from script/prepare_mrtt.py of the Rawline commit
+# RawlineMobile's scripts/build_mrtt.sh pins.
+fetch_upstream "$RAWLINE/.rlios-src/rawline-mrtt" https://github.com/ttrroyy/Rawline.git 933e8d5f9f84fe69998c8cdf68415ae29be44a94
+export RLIOS_MRTT_RAWLINE="$RAWLINE/.rlios-src/rawline-mrtt"
+while read -r name url commit dir; do
   fetch_upstream "$RAWLINE/.rlios-src/$name" "$url" "$commit"
-  for mod in $("$PY" "$ROOT/go/patches/patch_upstream_ios.py" "$name" "$RAWLINE/.rlios-src/$name" "$CARRIERS" "$CORE" | tr -d '\r'); do
+  for mod in $("$PY" "$ROOT/go/patches/patch_upstream_ios.py" "$name" "$RAWLINE/.rlios-src/$name/${dir:-.}" "$CARRIERS" "$CORE" | tr -d '\r'); do
     "$PY" "$ROOT/go/patches/merge_gomod.py" "$mod" "$CORE"
   done
 done <<'EOF_UPSTREAM'
@@ -74,6 +78,7 @@ openflux https://github.com/p1neappleXpress/OpenFlux.git f492a1a33b7581ad8f88118
 openfluxkey https://github.com/wlruscfd/openflux-server.git fc5647767c9daba6571ec3157f9be9b6ffe6e551
 cottendns https://github.com/TaJirax/cottenDNS.git ac8e86ed83a5006ab320468daaebe759d9574da6
 soar https://github.com/getlantern/soar.git 2a113bf20907a305c6bfb4b0f49141a88a10b5ce
+mrtt https://github.com/ttrroyy/MRTT.git 29b236efc7180387ea4e12c1c639ccf8fd5a7528 go_client
 EOF_UPSTREAM
 # go.sum for every transport program, for iOS and for the Linux checks in CI.
 for os in ios linux; do

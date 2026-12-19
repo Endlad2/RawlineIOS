@@ -40,6 +40,15 @@ def app_captcha(stage: Path, client: Path):
         f.unlink()
 
 
+def mrtt_hook(stage: Path, client: Path):
+    """Rawline's own MRTT launch (-config, in-process IPv4 stack behind loopback SOCKS5, bound account TURN):
+    script/prepare_mrtt.py of the Rawline commit RawlineMobile's scripts/build_mrtt.sh pins, whose checkout
+    RLIOS_MRTT_RAWLINE names."""
+    import os
+    rawline = Path(os.environ["RLIOS_MRTT_RAWLINE"])
+    subprocess.run([sys.executable, str(rawline / "script" / "prepare_mrtt.py"), str(stage)], check=True)
+
+
 # name: (module renames, client dir, hook, go.mod files relative to the checkout)
 TRANSPORTS = {
     "olcrtc": ({"github.com/openlibrecommunity/olcrtc": "RawlineCore/carriers/olcrtc"},
@@ -50,6 +59,8 @@ TRANSPORTS = {
                  "mobile/cmd/rawline-openflux", app_captcha, ["go.mod", "mobile/go.mod"]),
     "openfluxkey": ({"github.com/p1neappleXpress/OpenFlux": "RawlineCore/carriers/openfluxkey"},
                     "cmd/rawline-openfluxkey", openfluxkey_overlay, ["go.mod"]),
+    # MRTT's go_client is the program itself (module mrtt-client, checkout go_client/).
+    "mrtt": ({"mrtt-client": "RawlineCore/carriers/mrtt"}, "", mrtt_hook, ["go.mod"]),
     "cottendns": ({"cottendns-go": "RawlineCore/carriers/cottendns"}, "cmd/rawline-cottendns", None, ["go.mod"]),
     "soar": ({"github.com/getlantern/soar": "RawlineCore/carriers/soar"}, "cmd/rawline-soar", None, ["go.mod"]),
 }
@@ -66,6 +77,12 @@ with tempfile.TemporaryDirectory() as tmp:
     if hook:
         hook(stage, client)
     carrierpatch.copy_tree(stage, core / "carriers" / name, name, renames, prog_dir=client_dir)
+    # The go.mod files as the hooks left them (a hook may add requirements), for merge_gomod.py.
+    kept = core / "carriers" / ".gomod" / name
+    shutil.rmtree(kept, ignore_errors=True)
+    for i, m in enumerate(mods):
+        (kept / str(i)).mkdir(parents=True)
+        shutil.copyfile(stage / m, kept / str(i) / "go.mod")
 if name == "openflux":
     # OpenFlux's copy of pion/sctp (settable packet size, third_party/sctp/OPENFLUX_PATCH.md) replaces
     # pion/sctp for the whole iOS build: one build has one pion/sctp, and pion/webrtc must use the copy.
@@ -74,6 +91,6 @@ if name == "openflux":
     shutil.rmtree(sctp, ignore_errors=True)
     shutil.copytree(upstream / "third_party" / "sctp", sctp, ignore=shutil.ignore_patterns("*_test.go", "testdata"))
     subprocess.run(["go", "mod", "edit", "-replace=github.com/pion/sctp=./carriers/openflux-sctp"], cwd=core, check=True)
-carrierpatch.record_package(core, f"RawlineCore/carriers/{name}/{client_dir}")
-for m in mods:
-    print(upstream / m)
+carrierpatch.record_package(core, f"RawlineCore/carriers/{name}" + (f"/{client_dir}" if client_dir else ""))
+for i, m in enumerate(mods):
+    print((core / "carriers" / ".gomod" / name / str(i) / "go.mod").as_posix())

@@ -42,10 +42,8 @@ type Profile struct {
 // Schemes RawlineMobile imports that run through a native client process on Android. On iOS each
 // one must become an in-process library first (PORTING.md, stage 3+).
 var nativeSchemes = map[string]string{
-	"mrtt":     "mrtt",
 	"csqtt":    "csqtt",
 	"wdttplus": "wdttplus",
-	"wdtt":     "wdttplus",
 	"slipnet":  "slipstream",
 	"aivpn":    "aivpn",
 	"phobos":   "phobos",
@@ -159,6 +157,10 @@ func ParseLink(link string) (Profile, error) {
 		p, err = parseSstp(link)
 	case "freeturn":
 		p, err = parseFreeturn(link)
+	case "wdtt":
+		p, err = parseWdtt(link)
+	case "mrtt":
+		p, err = parseMrtt(link)
 	case "olcrtc":
 		p, err = parseOlcRTC(link)
 	case "openflux":

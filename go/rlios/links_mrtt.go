@@ -1,0 +1,327 @@
+package rlios
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// MRTT links (RawlineMobile's Mrtt.kt, after the MRTT app's LegacyMrttLink): mrtt://<AES-GCM of
+// "connect?v=2|3&host=&peer=&password=&...">. On iOS a profile runs on the server owner's account
+// (the link's server binding over HTTPS); the client's own VK/MAX account needs the account lab, and
+// a binding reached over MDTT (TURN over DNS) needs the MDTT client, neither of which iOS has yet.
+
+const mrttMaxWorkers, mrttDefaultWorkers, mrttBindingPort = 100, 9, 56002
+
+var (
+	mrttGrant    = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	mrttDNSKey   = regexp.MustCompile(`^[A-Za-z0-9+/=_-]{16,128}$`)
+	mrttDomain   = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	mrttKeyNames = regexp.MustCompile(`(?i)(v|name|host|peer|password|client|workers|dk|sa|binding|hashes|token|max|jitsi|seats|transport)=`)
+)
+
+func mrttDecrypt(payload string) (string, error) {
+	clean := strings.NewReplacer("\n", "", "\r", "", " ", "").Replace(payload)
+	raw, err := decodeB64(clean)
+	if err != nil || len(raw) < 28 {
+		return "", errors.New("not an MRTT link")
+	}
+	key := sha256.Sum256([]byte("mrtt-chiper-key"))
+	block, _ := aes.NewCipher(key[:])
+	gcm, _ := cipher.NewGCM(block)
+	plain, err := gcm.Open(nil, raw[:12], raw[12:], nil)
+	if err != nil {
+		return "", errors.New("MRTT link does not decrypt")
+	}
+	return string(plain), nil
+}
+
+// mrttQuery is Mrtt.query: a repeated key is refused; older panels' run-together parameters still read.
+func mrttQuery(raw string) (map[string]string, error) {
+	text := strings.ReplaceAll(raw, "&amp;", "&")
+	out := map[string]string{}
+	for _, part := range regexp.MustCompile(`[&;]`).Split(text, -1) {
+		at := strings.IndexByte(part, '=')
+		if at <= 0 {
+			continue
+		}
+		name, err := url.QueryUnescape(part[:at])
+		if err != nil {
+			continue
+		}
+		if _, dup := out[name]; dup {
+			return nil, errors.New("MRTT link repeats a parameter")
+		}
+		out[name] = part[at+1:]
+	}
+	complete := func(m map[string]string) bool { return m["v"] != "" && m["host"] != "" && m["peer"] != "" }
+	if complete(out) {
+		return out, nil
+	}
+	found := map[string]string{}
+	matches := mrttKeyNames.FindAllStringSubmatchIndex(text, -1)
+	for i, m := range matches {
+		name := strings.ToLower(text[m[2]:m[3]])
+		if _, dup := found[name]; dup {
+			return nil, errors.New("MRTT link repeats a parameter")
+		}
+		end := len(text)
+		if i+1 < len(matches) {
+			end = matches[i+1][0]
+		}
+		found[name] = text[m[1]:end]
+	}
+	if !complete(found) {
+		return nil, errors.New("MRTT link has no host or port")
+	}
+	return found, nil
+}
+
+func jsonObj(text string) map[string]any {
+	if text == "" || len(text) > 8192 {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(text), &m) != nil {
+		return nil
+	}
+	return m
+}
+
+func mrttGrants(binding map[string]any) []map[string]any {
+	list, ok := binding["bindings"].([]any)
+	if !ok {
+		return []map[string]any{binding}
+	}
+	var out []map[string]any
+	for _, g := range list {
+		if m, ok := g.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// validMrttGrant is TurnBindingConfig.parse of the MRTT app.
+func validMrttGrant(b map[string]any, peer string) bool {
+	u, err := url.Parse(str(b["url"]))
+	if err != nil {
+		return false
+	}
+	pin, dns := str(b["pin"]), str(b["dns"])
+	workers := mrttMaxWorkers / 5
+	if v, ok := b["workers"]; ok {
+		workers = int(num(v))
+	}
+	if pin != "" {
+		k, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(pin, "sha256/"))
+		if !strings.HasPrefix(pin, "sha256/") || err != nil || len(k) != 32 {
+			return false
+		}
+	}
+	return (str(b["provider"]) == "vk" || str(b["provider"]) == "max") && str(b["peer"]) == peer &&
+		u.Scheme == "https" && u.Host != "" && u.User == nil && u.Path == "/api/turn-binding" && u.RawQuery == "" && u.Fragment == "" &&
+		mrttGrant.MatchString(str(b["grant"])) &&
+		(dns == "" || (len(dns) <= 120 && mrttDomain.MatchString(dns) && mrttDNSKey.MatchString(str(b["dk"])))) &&
+		workers >= 1 && workers <= mrttMaxWorkers
+}
+
+// mrttBindingGrant is the MRTT app's bindingKey: SHA-256 of the provider and the config password.
+func mrttBindingGrant(provider, password string) string {
+	sum := sha256.Sum256([]byte("mrtt-turn-binding\x00" + provider + "\x00" + password))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func parseMrtt(link string) (Profile, error) {
+	text := strings.TrimSpace(link)
+	if len(text) > 1<<16 {
+		return Profile{}, errors.New("MRTT link too long")
+	}
+	plain, err := mrttDecrypt(text[len("mrtt://"):])
+	if err != nil {
+		return Profile{}, err
+	}
+	if strings.Contains(plain, "://") || (!strings.Contains(plain, "host=") && !strings.Contains(plain, "connect?")) {
+		return Profile{}, errors.New("not an MRTT config link")
+	}
+	if strings.HasPrefix(strings.ToLower(plain), "connect?") {
+		plain = plain[8:]
+	}
+	values, err := mrttQuery(plain)
+	if err != nil {
+		return Profile{}, err
+	}
+	value := func(k string) string {
+		v, err := url.QueryUnescape(values[k])
+		if err != nil {
+			return ""
+		}
+		return v
+	}
+	version := value("v")
+	host := strings.TrimSuffix(strings.TrimPrefix(value("host"), "["), "]")
+	port, _ := strconv.Atoi(value("peer"))
+	secret := value("password")
+	if (version != "2" && version != "3") || port < 1 || port > 65535 || host == "" || strings.ContainsAny(host, " \t/@?#") ||
+		host == "0.0.0.0" || host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost") ||
+		secret == "" || len(secret) > 256 || strings.ContainsAny(secret, "|\r\n\t") {
+		return Profile{}, errors.New("MRTT link: bad host, port or password")
+	}
+	peer := net.JoinHostPort(host, strconv.Itoa(port))
+	name := firstNonEmpty(strings.TrimSpace(value("name")), "MRTT "+host)
+	workers := mrttDefaultWorkers
+	if n, err := strconv.Atoi(value("workers")); err == nil {
+		workers = min(mrttMaxWorkers, max(1, n))
+	}
+	access := jsonObj(value("sa"))
+	provider, useServer := "vk", true
+	var grant map[string]any
+	if version == "3" {
+		parsed := jsonObj(value("binding"))
+		if parsed == nil {
+			return Profile{}, errors.New("MRTT link: bad server binding")
+		}
+		provider = str(parsed["provider"])
+		if _, ok := parsed["bindings"]; ok {
+			provider = str(parsed["selected"])
+		}
+		for _, g := range mrttGrants(parsed) {
+			if str(g["provider"]) == provider {
+				grant = g
+			}
+		}
+		if grant == nil || !validMrttGrant(grant, peer) {
+			return Profile{}, errors.New("MRTT link: bad server binding")
+		}
+		if v, ok := parsed["server_selected"].(bool); ok {
+			useServer = v
+		}
+	} else {
+		if v, ok := access["server_selected"].(bool); ok {
+			useServer = v
+		}
+		if p := str(access["prov"]); p == "vk" || p == "max" {
+			provider = p
+		} else if _, ok := values["max"]; ok || value("transport") == "max" {
+			provider = "max"
+		}
+		// A v2 link's server access derives the grant from the config password (TurnBindings.forProfile).
+		if access != nil && (access["server_selected"] == true || (str(access["dk"]) != "" && str(access["dns"]) != "")) {
+			pin := str(access["pin"])
+			bp := mrttBindingPort
+			if v, ok := access["bp"]; ok && int(num(v)) >= 1 && int(num(v)) <= 65535 {
+				bp = int(num(v))
+			}
+			grant = map[string]any{"provider": provider, "peer": peer, "grant": mrttBindingGrant(provider, secret),
+				"url": "https://" + net.JoinHostPort(host, strconv.Itoa(bp)) + "/api/turn-binding", "workers": float64(mrttMaxWorkers),
+				"pin": pin, "dns": str(access["dns"]), "dk": str(access["dk"])}
+			if !strings.HasPrefix(pin, "sha256/") || !validMrttGrant(grant, peer) {
+				grant = nil
+			}
+		}
+	}
+	cfg := map[string]any{"peer": peer, "password": secret, "device_id": newDeviceID(), "turn_transport": "udp",
+		"native_srtp": "auto", "custom_turn_ips": "", "diag_key": value("dk"), "network_dns": publicResolvers, "workers": workers}
+	p := Profile{Name: name, Type: "mrtt", Carrier: cfg, Native: true}
+	switch {
+	case !useServer || grant == nil:
+		p.needsAccount = true
+		p.Note = "MRTT on your own VK or MAX account needs the account lab: not yet on iOS; a server binding works"
+	case str(grant["dns"]) != "":
+		p.needsAccount = true
+		p.Note = "this server binding goes over MDTT (TURN over DNS): not yet on iOS"
+	default:
+		if v, ok := grant["workers"]; ok {
+			cfg["workers"] = min(workers, max(1, int(num(v))))
+		}
+		cfg["binding"] = map[string]any{"provider": grant["provider"], "url": grant["url"], "grant": grant["grant"],
+			"pin": grant["pin"], "dns": "", "dk": ""}
+	}
+	return p, nil
+}
+
+// parseWdtt reads the plain WDTT links (wdtt://<base64 JSON> of the WDTT panel and
+// wdtt://server:dtls:wg:local:password[:hashes]): RawlineMobile runs those on the qWDTT engine,
+// which speaks the WDTT servers' WRAP, and so does iOS. A wdtt://connect?v=1 link is WDTT Plus
+// (TARVIS) and needs its own client, which iOS does not run yet.
+func parseWdtt(link string) (Profile, error) {
+	text := strings.TrimSpace(link)
+	if strings.HasPrefix(strings.ToLower(text), "wdtt://connect?") {
+		u, err := url.Parse(text)
+		if err != nil || u.Query().Get("v") != "1" || u.Query().Get("host") == "" {
+			return Profile{}, errors.New("bad WDTT Plus link")
+		}
+		return Profile{Name: firstNonEmpty(u.Query().Get("name"), u.Fragment, "WDTT Plus "+u.Query().Get("host")), Type: "wdttplus",
+			Native: true, needsAccount: true, Note: "WDTT Plus (TARVIS) needs its own client: not yet on iOS"}, nil
+	}
+	value, name := text[len("wdtt://"):], ""
+	if i := strings.IndexByte(value, '#'); i >= 0 {
+		value, name = value[:i], unescape(value[i+1:])
+	}
+	var host, password, hashes, device string
+	dtls := 56000
+	if !strings.Contains(value, ":") {
+		raw, err := decodeB64(value)
+		var j map[string]any
+		if err != nil || json.Unmarshal(raw, &j) != nil {
+			return Profile{}, errors.New("bad WDTT link")
+		}
+		pick := func(keys ...string) string {
+			for _, k := range keys {
+				if s := strings.TrimSpace(fmt0(j[k])); s != "" {
+					return s
+				}
+			}
+			return ""
+		}
+		host, password, hashes, device = pick("ip", "add"), pick("pass", "id"), pick("hash"), pick("did")
+		name = firstNonEmpty(name, pick("name", "ps", "vpn"))
+		if v, ok := j["dtls"]; ok {
+			dtls = int(num(v))
+		}
+	} else {
+		parts := strings.Split(value, ":")
+		if len(parts) < 5 || len(parts) > 6 {
+			return Profile{}, errors.New("bad WDTT link")
+		}
+		var err error
+		if dtls, err = strconv.Atoi(parts[1]); err != nil {
+			return Profile{}, errors.New("bad WDTT port")
+		}
+		host, password = parts[0], unescape(parts[4])
+		if len(parts) == 6 {
+			hashes = unescape(parts[5])
+		}
+	}
+	if host == "" || dtls < 1 || dtls > 65535 {
+		return Profile{}, errors.New("bad WDTT server")
+	}
+	q := url.Values{"peer": {net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(dtls))}, "pass": {password},
+		"hashes": {hashes}, "mode": {"wg"}, "turn_transport": {"udp"}}
+	if device != "" {
+		q.Set("device_id", device)
+	}
+	p, err := parseQwdtt("qwdtt://config?" + q.Encode())
+	if err == nil {
+		p.Name = firstNonEmpty(name, "WDTT "+host)
+	}
+	return p, err
+}
+
+func fmt0(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	}
+	return ""
+}
