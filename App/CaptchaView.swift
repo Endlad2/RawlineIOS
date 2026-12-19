@@ -8,8 +8,8 @@ struct CaptchaRequest: Identifiable {
     var id: String { url.absoluteString }
 }
 
-/// The VK captcha a native transport (qWDTT) asks for, solved by the user in a web view as on Android
-/// (MobileCaptchaController): a page script keeps captchaNotRobot.check's success_token, which goes back
+/// The VK captcha a native transport (qWDTT) asks for: first an automatic press of the checkbox, then the user,
+/// in a web view as on Android (MobileCaptchaController): a page script keeps captchaNotRobot.check's success_token, which goes back
 /// to the transport as CAPTCHA_RESULT|<token>.
 struct CaptchaView: View {
     let request: CaptchaRequest
@@ -79,6 +79,34 @@ private struct CaptchaWebView: UIViewRepresentable {
     })();
     """
 
+    /// CaptchaAutoScripts.checkbox: "manual" for a slider or kaleidoscope, else the checkbox label as
+    /// [left, top, width, height] in CSS pixels; null while the page is not there yet.
+    static let checkbox = """
+    (() => {
+      if (document.querySelector('[class*="SliderCaptcha"], [class*="Kaleidoscope"]')) return 'manual';
+      const el = document.querySelector('label.vkc__Checkbox-module__Checkbox') || document.querySelector('label[for="not-robot-captcha-checkbox"]') || document.getElementById('not-robot-captcha-checkbox');
+      if (!el) return null;
+      const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+      if (r.width < 5 || r.height < 5 || s.display === 'none' || s.visibility === 'hidden') return null;
+      return [r.left, r.top, r.width, r.height];
+    })();
+    """
+
+    /// A press on a random point of the label, as the original's touch: pointer and mouse events, then click.
+    static func press(x: Double, y: Double, holdMs: Int) -> String {
+        """
+        (() => {
+          const x = \(x), y = \(y);
+          const el = document.elementFromPoint(x, y); if (!el) return false;
+          const o = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0, pointerType: 'touch', isPrimary: true };
+          el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', o));
+          setTimeout(() => { el.dispatchEvent(new PointerEvent('pointerup', o)); el.dispatchEvent(new MouseEvent('mouseup', o));
+            el.dispatchEvent(new MouseEvent('click', o)); }, \(holdMs));
+          return true;
+        })();
+        """
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(finish: finish) }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -108,9 +136,33 @@ private struct CaptchaWebView: UIViewRepresentable {
 
         init(finish: @escaping (String) -> Void) { self.finish = finish }
 
+        private var aimed = false
+        private var started = Date()
+
+        /// The automatic attempt (RawlineMobile's automatic captcha sheet): once the "I'm not a robot" checkbox
+        /// shows, it is pressed after the original's pauses; a slider is left to the user.
+        private func aim(_ web: WKWebView) {
+            guard !aimed, Date().timeIntervalSince(started) < 25 else { return }
+            web.evaluateJavaScript(CaptchaWebView.checkbox) { [weak self, weak web] value, _ in
+                guard let self, let web, !self.aimed, let label = value as? [Double], label.count == 4 else {
+                    if (value as? String) == "manual" { self?.aimed = true }
+                    return
+                }
+                self.aimed = true
+                let x = label[0] + label[2] * Double.random(in: 0.15...0.85)
+                let y = label[1] + label[3] * Double.random(in: 0.25...0.75)
+                let delay = Double.random(in: 1.07...1.88)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak web] in
+                    web?.evaluateJavaScript(CaptchaWebView.press(x: x, y: y, holdMs: Int.random(in: 80...180)))
+                }
+            }
+        }
+
         func watch(_ web: WKWebView) {
+            started = Date()
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self, weak web] _ in
                 guard let self, let web, !self.done else { return }
+                self.aim(web)
                 web.evaluateJavaScript("window.__rawlineCaptchaToken || null") { value, _ in
                     guard let token = value as? String, !token.isEmpty, !token.contains("|"),
                           !token.contains("\n"), !self.done else { return }
