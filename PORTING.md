@@ -113,32 +113,36 @@
 | Транспорт | Android | Язык / исходник | iOS: план | Этап |
 |---|---|---|---|---|
 | qWDTT | `Qwdtt.kt`, `libqwdtt.so`, `scripts/prepare_android_qwdtt.py`, `bg/carrier/*` | Go, Rawline `qwdtt/` | ✅ этап 4: `qwdtt/` в процессе (`RawlineCore/carriers/qwdtt`, `go/patches/patch_qwdtt_ios.py`), ссылки `qwdtt://config`, капча VK в WebView; ждёт проверки на устройстве | 4 |
-| MRTT | `Mrtt.kt`, `libmrtt.so`, `scripts/build_mrtt.sh` | Go, ttrroyy/MRTT `go_client` | библиотека `go_client` (воркеры, liveness, VK Teams/MAX) | 3 |
-| CSQTT (+compat, rebirth, CSQTTR) | `Csqtt.kt`, `libcsqtt_*.so`, `libcsqttr.so`, `bg/carrier/CsqttEpoch.kt` | Go (csqtt-rebirth) + Rust (rust-client, CSQTTR) | Go-часть в фреймворк, Rust — staticlib `aarch64-apple-ios` | 3–4 |
-| WDTT Plus (TARVIS) | `WdttPlus.kt`, `libwdttplus.so`, `bg/carrier/WdttPlus*.kt` | Go, Ivan4537/WDTT-Plus + `core-patches/carrier-socks/wdttplus` | библиотека + патчи netstack/source-port | 3 |
-| FreeTurn | `Freeturn.kt`, `libfreeturn.so`, `bg/carrier/FreeTurnRetry.kt` | Go, free-turn-proxy + Rawline `freeturn/` | библиотека; FreeTurn 5 требует Go 1.27.4 — выровнять тулчейн | 3 |
-| olcRTC | `OlcRtc.kt`, `libolcrtc.so`, `carriers/olcrtc` | Go (pion WebRTC) | библиотека; проверить память pion | 4 |
-| OpenFlux / OpenFluxKey | `OpenFlux.kt`, `OpenFluxKey.kt`, `carriers/openflux*` | Go | библиотека | 4 |
-| DNS-туннели: DNSTT/VayDNS (процесс), MasterDNS/StormDNS, CottenDNS, Soar | `DnsTunnel.kt`, `libdnstun.so`, `libmasterdns.so`, `libcottendns.so`, `libsoar.so`, `carriers/dnstun` | Go | одна библиотека `dnstun` + отдельные движки | 4 |
+| MRTT | `Mrtt.kt`, `libmrtt.so`, `scripts/build_mrtt.sh` | Go, ttrroyy/MRTT `go_client` | ✅ `go_client` + Rawline `script/prepare_mrtt.py` в процессе; ссылки `mrtt://` (AES-GCM); серверная привязка по HTTPS и свой аккаунт VK. ⛔ пока: MAX, MDTT (TURN поверх DNS — вместо него свой аккаунт VK), VK Teams | 4b |
+| CSQTT (+compat, rebirth, CSQTTR) | `Csqtt.kt`, `libcsqtt_*.so`, `libcsqttr.so`, `bg/carrier/CsqttEpoch.kt` | Go (csqtt-rebirth) + Rust (rust-client, CSQTTR) | ⏳ Rust-клиент: staticlib `aarch64-apple-ios` + C-обвязка; ссылки `csqtt://` пока «не поддерживается» | 6 |
+| WDTT Plus (TARVIS) | `WdttPlus.kt`, `libwdttplus.so`, `bg/carrier/WdttPlus*.kt` | Go, Ivan4537/WDTT-Plus + `core-patches/carrier-socks/wdttplus` | 🟡 старые ссылки `wdtt://` (панель и `host:dtls:wg:local:pass`) идут на движке qWDTT, как на Android по умолчанию; ⏳ `wdtt://connect?v=1` (свой клиент TARVIS: аргументы + START_CONFIG на stdin) | 6 |
+| FreeTurn | `Freeturn.kt`, `libfreeturn.so`, `bg/carrier/FreeTurnRetry.kt` | Go, free-turn-proxy + Rawline `freeturn/` | ✅ в процессе (`go/patches/patch_freeturn_ios.py`); Direct и режим VK (токен привязанного аккаунта VK); в расширении `turn.n`, `streamsPerCred` ≤ 8. ⛔ помощник VK Teams (запускает libqwdtt) | 4b |
+| olcRTC | `OlcRtc.kt`, `libolcrtc.so`, `carriers/olcrtc` | Go (pion WebRTC) | ✅ в процессе (`go/patches/patch_upstream_ios.py`), ссылки `olcrtc://`, мост только TCP там, где транспорт без UDP; ⛔ MAX и WB Stream DataChannel (нужен токен аккаунта); память pion — замер на устройстве | 4b |
+| OpenFlux / OpenFluxKey | `OpenFlux.kt`, `OpenFluxKey.kt`, `carriers/openflux*` | Go | ✅ оба в процессе, ссылки `openflux://v1/` и `openflux://import?data=`; проверка Яндекса — WebView с возвратом куки | 4b |
+| DNS-туннели: DNSTT/VayDNS (процесс), MasterDNS/StormDNS, CottenDNS, Soar | `DnsTunnel.kt`, `libdnstun.so`, `libmasterdns.so`, `libcottendns.so`, `libsoar.so`, `carriers/dnstun` | Go | ✅ DNSTT/VayDNS/MasterDNS — исходящие ядра (этап 2b); `stormdns://` (WhiteDNS) → MasterDNS ядра; CottenDNS и Soar в процессе (`cottendns://`, `soar://`) | 4b |
 | SlipStream | `DnsTunnel.kt` (`type=slipstream`), `libslipstream.so` | Rust (slipstream-rust, picoquic C) | staticlib для iOS + C-обвязка | 4 |
-| SSTP | `Sstp.kt`, `libsstp.so`, `carriers/sstp` | Go (свой PPP/SSTP стек) | библиотека (SOCKS уже есть: `socks5.go`) | 3 |
+| SSTP | `Sstp.kt`, `libsstp.so`, `carriers/sstp` | Go (свой PPP/SSTP стек) | ✅ в процессе, ссылки `sstp://` | 4b |
 | AIVPN | `Aivpn.kt`, `libaivpn.so` | Rust | staticlib | 5 |
 | S3 Bypass | `S3Bypass.kt`, `libs3bypass.so` | Go, Xray-core-fedarisha | вариант Xray в одном runtime конфликтует с основным Xray — нужен отдельный пакет-фасад или общий форк | 5 |
 | VK call hash / ссылки звонков | `VkCallHash.kt` | Kotlin | ✅ `stripVKHash` в `rlios/links_native.go` | 4 |
 
 Мосты MRTT, WDTT Plus и CSQTT в `qwdtt/` запускают отдельные бинарники (`exec.Command`): в расширении iOS
-процессов нет, поэтому их транспорты (ttrroyy/MRTT `go_client`, WDTT-Plus, csqtt-rebirth) нужно сначала
-перенести в процесс, как qWDTT; одного моста для них мало.
+процессов нет, поэтому каждый транспорт переносится в процесс сам (MRTT уже перенесён).
+
+Объединение go.mod (`go/patches/merge_gomod.py`): общие модули остаются как в ядре, но MVS всё же поднял
+несколько: brotli 1.2.3→1.2.7, gorilla/websocket 1.5.3→1.5.4-pre, reedsolomon 1.12.3→1.13.3, pion/dtls
+3.1.5→3.1.9, zap 1.27.1→1.28.0; `pion/transport/v4` переписан на v5 (его требует pion/turn 5.1 у FreeTurn).
+sing-box и Xray с ними собираются, CI проверяет конфиги ядром.
 
 ### 3.3 VK / VK Teams / MAX: учётные записи и TURN-креды
 
 | Функция | Android | iOS: план | Этап |
 |---|---|---|---|
-| Вход VK (OAuth, токен) | `bg/carrier/VkRelayLogin.kt`, `VkRelayOAuth.kt`, `VkTokenRequest.kt`, `ui/VkRelayActivity.kt` | `ASWebAuthenticationSession`/WKWebView в приложении, токен в Keychain (shared access group) | 3 |
+| Вход VK (OAuth, токен) | `bg/carrier/VkRelayLogin.kt`, `VkRelayOAuth.kt`, `VkTokenRequest.kt`, `ui/VkRelayActivity.kt` | ✅ `App/VKAccount.swift`: m.vk.ru в WKWebView, затем окно OAuth в той же сессии; токен в Keychain; при подключении — свежий токен (цепочка OAuth без окна по сохранённой сессии) | 5 |
 | MAX аккаунт | `bg/carrier/MaxAccount.kt`, `ui/MaxLoginActivity.kt` | то же | 3 |
-| Капча VK (headless + ручная) | `HeadlessCaptcha.kt`, `CarrierCaptchaBridge.kt`, `ui/MobileCaptchaController.kt`, `CaptchaAutoScripts.kt` | WKWebView в приложении; запрос из расширения через App Group + локальное уведомление | 3 |
+| Капча VK (headless + ручная) | `HeadlessCaptcha.kt`, `CarrierCaptchaBridge.kt`, `ui/MobileCaptchaController.kt`, `CaptchaAutoScripts.kt` | ✅ ручная: WKWebView в приложении (VK: success_token, OpenFlux: куки), локальное уведомление из расширения, когда приложение в фоне; ⏳ headless | 4–5 |
 | TURN-аккаунты, пул, ротация | `TurnAccountHelper.kt`, `CarrierPool.kt`, `NativeSessionPolicy.kt` | Go-сторона транспортов + хранение в App Group | 3 |
-| Account Lab | `bg/carrier/AccountLab.kt`, `ui/AccountLabFragment.kt` | экран в приложении | 5 |
+| Account Lab | `bg/carrier/AccountLab.kt`, `ui/AccountLabFragment.kt` | 🟡 один аккаунт VK (Настройки → Аккаунт VK); ⏳ девять слотов, MAX, выбор аккаунта на профиль | 5 |
 | Hash check / health | `CarrierHashCheck.kt`, `NativeTransportHealth.kt`, `NativeProbeStartupGate.kt` | в Go вместе с транспортами | 3 |
 
 ### 3.4 Остальные функции
@@ -161,8 +165,8 @@
 | Статистика, соединения, графики | `bg/LiveStats.kt`, `ui/CurrentConnectionsFragment.kt`, `LiveGraphsFragment.kt` | `handleAppMessage` + `mobile.Instance` API | ⏳ этап 2 |
 | Журнал | `ui/LogcatFragment.kt` | файл в App Group, `LogView` | 🟡 |
 | Деплой сервера по SSH (MRTT, qWDTT, CSQTT, WDTT Plus, FreeTurn), управление клиентами, QR | `deploy/*`, `ui/Deploy*`, `*ClientsActivity.kt` | Go-SSH (`golang.org/x/crypto/ssh`) в фреймворке, экраны SwiftUI; работает в приложении | ⏳ этап 5 |
-| Бэкап/восстановление, WebDAV, формат `.rwl` | `database/backup/*` | тот же формат через Go | ⏳ этап 5 |
-| Виджет, Quick Settings tile, ярлыки | `appwidget`, `bg/TileService.kt`, `Quick*Shortcut.kt` | WidgetKit + `ControlWidget` (iOS 18), App Intents/Shortcuts | ⏳ этап 5 |
+| Бэкап/восстановление, WebDAV, формат `.rwl` | `database/backup/*` | 🟡 своя копия JSON (серверы, подписки, настройки) через Share Sheet; восстановление серверов и подписок из `.rwlbackup` десктопа/Android (контейнер — Go `ExtractBackupDatabase`, база — системный SQLite); ⏳ запись `.rwlbackup`, WebDAV | 5 |
+| Виджет, Quick Settings tile, ярлыки | `appwidget`, `bg/TileService.kt`, `Quick*Shortcut.kt` | 🟡 App Intents: «Подключить / Отключить / Переключить Rawline» (Команды, Siri, кнопка действия); ⏳ виджет WidgetKit и `ControlWidget` (iOS 18) | 5 |
 | Per-app proxy | `TunApplicationPolicy.kt`, `AppListActivity.kt` | — | ⛔ (см. §2.3) |
 | Дополнительные ядра / загрузка бинарников | `update/*` | — | ⛔ (App Store 2.5.2) |
 | Обновления приложения | `update/*` | TestFlight / App Store | ⛔ своё обновление |
@@ -208,10 +212,17 @@
    больше 18 воркеров (память). Капча VK: строка `CAPTCHA_SOLVE|` из транспорта → приложение показывает
    WebView (тот же перехват `success_token`, что `MobileCaptchaController`) → `CAPTCHA_RESULT|`; домены VK
    на это время идут напрямую. CI проверяет конфиг qWDTT ядром и запуск qwdtt в процессе (`go/qwdttcheck`).
-   Дальше (4b): MRTT/WDTT Plus/CSQTT/FreeTurn/SSTP/olcRTC/OpenFlux тем же способом, пинг нативных профилей,
-   уведомление о капче, когда приложение в фоне.
-5. **Остальное.** Деплой по SSH, Account Lab, бэкап/WebDAV, виджеты/Shortcuts, AIVPN, S3 Bypass, SQLite,
-   локализация, TestFlight.
+   Сделано в 4b: общий патчер «программа → библиотека» (`go/patches/carrierpatch.py`), SSTP, FreeTurn,
+   olcRTC, OpenFlux, OpenFlux Key, CottenDNS, Soar, MRTT — все в процессе, из тех же коммитов, что собирает
+   RawlineMobile; ссылки `stormdns://`, старые `wdtt://`; уведомление о капче в фоне. CI собирает каждый
+   транспорт под iOS и Linux и запускает его с неверным конфигом (`go/carriercheck`), а также проверяет, сколько
+   кучи держат init всех пакетов (не больше 12 МБ). Осталось: CSQTT (Rust), WDTT Plus (TARVIS), SlipStream и
+   AIVPN (Rust), S3 Bypass (форк Xray), MDTT, пинг нативных профилей.
+5. **Остальное.** Сделано: аккаунт VK (вход, токен при подключении для MRTT и FreeTurn), резервная копия
+   JSON и восстановление из `.rwlbackup`, App Intents (Команды/Siri). Осталось: деплой по SSH, девять слотов
+   Account Lab и MAX, запись `.rwlbackup` и WebDAV, виджет и Control Center, локализация (en), TestFlight.
+6. **Rust-транспорты и проверка на устройстве.** CSQTT/CSQTTR, SlipStream, AIVPN как staticlib; WDTT Plus;
+   замер памяти каждого транспорта в расширении на iPhone.
 
 ## 6. Как добавить нативный транспорт
 
