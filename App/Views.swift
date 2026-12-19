@@ -9,6 +9,7 @@ struct HomeView: View {
     @EnvironmentObject private var store: ProfileStore
     @EnvironmentObject private var vpn: VPNController
     @State private var memory: TunnelMemory?
+    @State private var transports: [TransportState] = []
     @State private var captcha: CaptchaRequest?
     @State private var openConnect: OpenConnectChallenge?
     @State private var dismissedOpenConnect = ""
@@ -44,6 +45,10 @@ struct HomeView: View {
                 if let memory {
                     Text(memory.text).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                ForEach(transports, id: \.self) { state in
+                    Text(state.text).font(.caption.monospacedDigit())
+                        .foregroundStyle(state.error.isEmpty ? Color.secondary : Color.red)
+                }
                 if let error = vpn.lastError {
                     Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal)
                 }
@@ -52,9 +57,11 @@ struct HomeView: View {
             .navigationTitle("Rawline")
             .task(id: vpn.status) {
                 memory = nil
+                transports = []
                 while vpn.isActive, !Task.isCancelled {
                     if vpn.status == .connected {
                         memory = await vpn.memoryStatus()
+                        transports = await vpn.transportStatus()
                     }
                     if captcha == nil, let request = await vpn.pendingCaptcha() {
                         captcha = request

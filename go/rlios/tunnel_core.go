@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"RawlineCore/mobile"
 
@@ -60,8 +61,9 @@ type Tunnel struct {
 	host     TunnelHost
 	access   sync.Mutex
 	instance *mobile.Instance
-	carriers []Carrier
+	carriers []*runningCarrier
 	captcha  string
+	watchdog chan struct{}
 
 	ifaceAccess sync.Mutex
 	listener    mobile.InterfaceUpdateListener
@@ -157,27 +159,123 @@ func startOptions(runConfig string) (*mobile.StartOptions, []CarrierSpec, error)
 	return options, run.Carriers, nil
 }
 
-// startCarriers starts the run's native transports before the core that dials them.
+// runningCarrier is one started native transport with its health (RawlineMobile's CarrierProcess.Running).
+type runningCarrier struct {
+	spec     CarrierSpec
+	carrier  Carrier
+	health   *transportHealth
+	restarts int
+	failure  string
+}
+
+// startCarriers starts the run's native transports before the core that dials them, then the watchdog.
 func (t *Tunnel) startCarriers(specs []CarrierSpec) error {
 	for _, spec := range specs {
-		c, err := newCarrier(spec.Kind)
-		if err != nil {
+		r := &runningCarrier{spec: spec}
+		if err := t.launchCarrier(r); err != nil {
 			t.stopCarriers()
-			return err
+			return fmt.Errorf("%s: %w", spec.Kind, err)
 		}
-		kind := spec.Kind
-		if err := c.Start(context.Background(), spec, func(line string) { t.carrierLine(kind, line) }); err != nil {
-			t.stopCarriers()
-			return fmt.Errorf("%s: %w", kind, err)
-		}
-		t.carriers = append(t.carriers, c)
+		t.carriers = append(t.carriers, r)
+	}
+	if len(t.carriers) > 0 {
+		t.watchdog = make(chan struct{})
+		go t.watch(t.watchdog)
 	}
 	return nil
 }
 
+func (t *Tunnel) launchCarrier(r *runningCarrier) error {
+	c, err := newCarrier(r.spec.Kind)
+	if err != nil {
+		return err
+	}
+	health := newTransportHealth(r.spec.Kind, nil)
+	kind := r.spec.Kind
+	if err := c.Start(context.Background(), r.spec, func(line string) {
+		health.accept(line)
+		t.carrierLine(kind, line)
+	}); err != nil {
+		return err
+	}
+	r.carrier, r.health = c, health
+	return nil
+}
+
+// watch is the native transports' watchdog: every 5 s a transport that lost its connection is restarted on
+// the same bridge ports (the core's socks outbound keeps pointing at it), one that never authenticates is
+// stopped with "wrong password", as RawlineMobile's CarrierProcess does. Restarts back off up to 2 minutes.
+func (t *Tunnel) watch(stop chan struct{}) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	next := map[*runningCarrier]time.Time{}
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
+		t.ifaceAccess.Lock()
+		captchaWaiting := t.captcha != ""
+		t.ifaceAccess.Unlock()
+		t.access.Lock()
+		if t.watchdog != stop {
+			t.access.Unlock()
+			return
+		}
+		for _, r := range t.carriers {
+			if r.failure != "" || r.health == nil {
+				continue
+			}
+			if r.health.wrongPassword(captchaWaiting) {
+				r.failure = "неверный пароль сервера"
+				_ = r.carrier.Close()
+				t.host.WriteLog(3, r.spec.Kind+": the server does not accept the password; the transport is stopped")
+				continue
+			}
+			if !r.health.needsRestart(captchaWaiting) || time.Now().Before(next[r]) {
+				continue
+			}
+			t.host.WriteLog(2, r.spec.Kind+": connection lost, restarting the transport")
+			_ = r.carrier.Close()
+			r.restarts++
+			if err := t.launchCarrier(r); err != nil {
+				t.host.WriteLog(3, r.spec.Kind+": restart failed: "+err.Error())
+			}
+			next[r] = time.Now().Add(min(time.Duration(r.restarts)*15*time.Second, 2*time.Minute))
+		}
+		t.access.Unlock()
+	}
+}
+
+// TransportStatus is the native transports' state for the app: a JSON array of {kind, stage, workers,
+// restarts, error}; workers is -1 before the client's first report.
+func (t *Tunnel) TransportStatus() string {
+	t.access.Lock()
+	defer t.access.Unlock()
+	out := []map[string]any{}
+	for _, r := range t.carriers {
+		stage, workers := stagePreparing, -1
+		if r.health != nil {
+			stage, workers = r.health.status()
+		}
+		out = append(out, map[string]any{"kind": r.spec.Kind, "stage": stage, "workers": workers,
+			"restarts": r.restarts, "error": r.failure})
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
 func (t *Tunnel) stopCarriers() {
-	for _, c := range t.carriers {
-		if err := c.Close(); err != nil {
+	if t.watchdog != nil {
+		close(t.watchdog)
+		t.watchdog = nil
+	}
+	for _, r := range t.carriers {
+		if r.carrier == nil {
+			continue
+		}
+		if err := r.carrier.Close(); err != nil {
 			t.host.WriteLog(3, err.Error())
 		}
 	}
@@ -218,8 +316,11 @@ func (t *Tunnel) SubmitCaptcha(result string) error {
 	t.captcha = ""
 	t.ifaceAccess.Unlock()
 	var err error
-	for _, c := range t.carriers {
-		if e := c.Send("CAPTCHA_RESULT|" + result); e != nil {
+	for _, r := range t.carriers {
+		if r.carrier == nil {
+			continue
+		}
+		if e := r.carrier.Send("CAPTCHA_RESULT|" + result); e != nil {
 			err = e
 		}
 	}

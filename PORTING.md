@@ -106,7 +106,7 @@
 | AmneziaWG (jc/jmin/jmax/s1–s4/h1–h4/i1–i5) | `WireGuard.kt` | блок `amnezia_wg` форка | 🟡 |
 | WG-обфускация: wg-obfuscator, Phobos, wgobfs | `scripts/patch_mobile_obfs.py`, `core-patches/obfs` | патч применяется в iOS-сборке; ссылки `phobos://`, WG-конфиг с секцией `[instance]` (`links_wgconf.go`) | 🟡 |
 | OpenVPN | `OpenVpn.kt` | импорт `.ovpn` (`vpnfiles.go`): несколько remote, inline ca/cert/key/tls-auth/tls-crypt(-v2)/secret, логин/пароль; файлы по путям и PKCS#12 отклоняются | 🟡 |
-| OpenConnect | `OpenConnect.kt`, `ui/OpenConnectAuthDialog.kt` | ядро `with_openconnect`; форма входа сервера (логин, пароль, OTP, выбор группы) — `OpenConnectAuthView` через `handleAppMessage`; вход через браузер (SSO) не поддержан | 🟡 |
+| OpenConnect | `OpenConnect.kt`, `ui/OpenConnectAuthDialog.kt` | ядро `with_openconnect`; форма входа сервера (логин, пароль, OTP, выбор группы) — `OpenConnectAuthView` через `handleAppMessage`; вход через браузер (SSO) не поддержан — как и на Android (обёртка ядра Rawline отвечает только на формы) | 🟡 |
 | IKEv2, L2TP/IPsec | `Ipsec.kt` (патч ядра `patch_mobile_obfs.py`) | патч применяется; форма в редакторе (сервер, логин, PSK, ID, CA) | 🟡 |
 | WARP (регистрация, MASQUE) | `bg/WarpRegistration.kt`, `ui/warp`, `patch_mobile_warp.py` | «+» → Cloudflare WARP: WireGuard или MASQUE (`RliosRegisterWarp`, `warp.go`); режим AmneziaWG (I1–I5 из `GenQuicSignature` ядра); WARP после другого сервера — цепочкой «сервер → WARP» | 🟡 |
 | DNSTT / VayDNS (in-core режим) | `Dnstt.kt` | `dnst://` обе формы, бэкенды socks/ssh/shadowsocks/custom, резолверы udp/tcp/tls/https/system; `slipnet://` — см. SlipStream; диапазоны резолверов (DNSTT ≤ 256 адресов раскрываются, MasterDNS ≤ 65536 текстом) | 🟡 |
@@ -157,7 +157,7 @@ sing-box и Xray с ними собираются, CI проверяет кон�
 | Капча VK (headless + ручная) | `HeadlessCaptcha.kt`, `CarrierCaptchaBridge.kt`, `ui/MobileCaptchaController.kt`, `CaptchaAutoScripts.kt` | ✅ ручная: WKWebView в приложении (VK: success_token, OpenFlux: куки), локальное уведомление из расширения, когда приложение в фоне; ⏳ headless | 4–5 |
 | TURN-аккаунты, пул, ротация | `TurnAccountHelper.kt`, `CarrierPool.kt`, `NativeSessionPolicy.kt` | 🟡 VK Teams (гостевые звонки) для MRTT, qWDTT, WDTT Plus, FreeTurn — выбор в меню профиля «Звонки VK»; аккаунт VK по слотам. ⏳ общий пул сессий между VPN и тестами, ротация аккаунтов | 5 |
 | Account Lab | `bg/carrier/AccountLab.kt`, `ui/AccountLabFragment.kt` | ✅ девять слотов VK (Настройки → Аккаунты VK; слоты 2–9 со своим хранилищем WebKit — iOS 17+), выбор аккаунта в меню профиля (запоминается по ссылке); MAX — отдельный экран | 5 |
-| Hash check / health | `CarrierHashCheck.kt`, `NativeTransportHealth.kt`, `NativeProbeStartupGate.kt` | 🟡 проверка хешей qWDTT/WDTT Plus/CSQTT (`-check-hashes` в процессе приложения, только вердикт) — `HashCheckView`. проверка CSQTT (`--validate-vk-hashes` клиента в процессе приложения). ⏳ health-мониторинг транспортов | 5 |
+| Hash check / health | `CarrierHashCheck.kt`, `NativeTransportHealth.kt`, `NativeProbeStartupGate.kt` | 🟡 проверка хешей qWDTT/WDTT Plus/CSQTT (`-check-hashes` в процессе приложения, только вердикт) — `HashCheckView`. проверка CSQTT (`--validate-vk-hashes` клиента в процессе приложения). мониторинг транспортов (`health.go`, порт NativeTransportHealth): стадии, число потоков, сторож в расширении перезапускает потерявший связь транспорт на тех же портах и останавливает при неверном пароле; статус на главном экране | 5 |
 
 ### 3.4 Остальные функции
 

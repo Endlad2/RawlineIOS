@@ -114,6 +114,12 @@ final class VPNController: ObservableObject {
         }
     }
 
+    /// The native transports' state (RawlineMobile's NativeTransportHealth stages) for the home screen.
+    func transportStatus() async -> [TransportState] {
+        guard let data = await message("transport") else { return [] }
+        return (try? JSONDecoder().decode([TransportState].self, from: data)) ?? []
+    }
+
     /// The captcha a native transport waits for ("CAPTCHA_SOLVE|mode|address|..."), or nil: VK's (qWDTT,
     /// answered with its success_token) or a provider page whose cookies go back (OpenFlux, mode "cookies").
     func pendingCaptcha() async -> CaptchaRequest? {
@@ -162,6 +168,25 @@ final class VPNController: ObservableObject {
 
     var isActive: Bool {
         [.connected, .connecting, .reasserting].contains(status)
+    }
+}
+
+struct TransportState: Decodable, Hashable {
+    var kind: String
+    var stage: String
+    var workers: Int
+    var restarts: Int
+    var error: String
+
+    var text: String {
+        if !error.isEmpty { return "\(kind.uppercased()): \(error)" }
+        let stages = ["preparing": "подготовка", "authorizing": "авторизация", "captcha": "капча", "waiting_vk": "ожидание VK",
+                      "connecting": "подключение", "handshake": "рукопожатие", "workers": "запуск потоков",
+                      "connected": "подключено", "reconnecting": "переподключение"]
+        var line = "\(kind.uppercased()): \(stages[stage] ?? stage)"
+        if workers >= 0 { line += ", потоков \(workers)" }
+        if restarts > 0 { line += ", перезапусков \(restarts)" }
+        return line
     }
 }
 

@@ -67,6 +67,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         switch message {
         case "memory":
             completionHandler?(tunnel.map { Data($0.memoryStatus().utf8) })
+        case "transport":
+            // The native transports' stage, workers and restarts (rlios TransportStatus).
+            completionHandler?(tunnel.map { Data($0.transportStatus().utf8) })
         case "captcha":
             // A native VK transport's "CAPTCHA_SOLVE|mode|redirect_uri|session" line, or empty.
             completionHandler?(tunnel.map { Data($0.pendingCaptcha().utf8) })
