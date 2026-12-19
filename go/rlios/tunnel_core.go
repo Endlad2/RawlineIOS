@@ -126,11 +126,7 @@ func startOptions(runConfig string) (*mobile.StartOptions, error) {
 	}
 	options := &mobile.StartOptions{}
 	if run.Xray != nil {
-		port, err := freeLoopbackPort()
-		if err != nil {
-			return nil, err
-		}
-		if err := run.AssignBridgePort(port); err != nil {
+		if err := run.AssignBridgePorts(freeLoopbackPort); err != nil {
 			return nil, err
 		}
 		xray, err := json.Marshal(run.Xray)

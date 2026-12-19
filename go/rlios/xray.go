@@ -213,79 +213,55 @@ func xrayStreamSettings(q url.Values, server string) (map[string]any, error) {
 	return stream, nil
 }
 
-const xrayBridgeTag = "rawline-bridge"
-
 func randomAuth() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
-// xrayRunConfig wraps one Xray outbound into the Xray config the extension runs, with the
-// sing-box -> Xray SOCKS bridge (ChainBuilder.xraySocksInbound on Android) and the iOS memory policy:
-// 4 KB per-connection buffers instead of Xray's default, short idle timeouts so dead streams free
-// their buffers, no access log, no geo tables (AsIs routing by inbound tag only).
-func xrayRunConfig(outbound map[string]any, auth string, logLevel string) map[string]any {
-	proxy := map[string]any{}
-	for k, v := range outbound {
-		proxy[k] = v
-	}
-	proxy["tag"] = tagProxy
+func xrayLogLevel(logLevel string) string {
 	switch logLevel {
 	case "trace", "debug":
-		logLevel = "debug"
+		return "debug"
 	case "info":
-		logLevel = "info"
+		return "info"
 	case "error", "fatal", "panic":
-		logLevel = "error"
-	default:
-		logLevel = "warning"
+		return "error"
 	}
-	return map[string]any{
-		"log": map[string]any{"loglevel": logLevel, "access": "none"},
-		"policy": map[string]any{
-			"levels": map[string]any{"0": map[string]any{
-				"handshake": 4, "connIdle": 120, "uplinkOnly": 1, "downlinkOnly": 1, "bufferSize": 4,
-			}},
-		},
-		"inbounds": []any{map[string]any{
-			"tag": xrayBridgeTag, "listen": "127.0.0.1", "port": 0, "protocol": "socks",
-			"settings": map[string]any{
-				"auth": "password", "udp": true, "ip": "127.0.0.1",
-				"accounts": []any{map[string]any{"user": auth, "pass": auth}},
-			},
-		}},
-		"outbounds": []any{proxy},
-		"routing": map[string]any{
-			"domainStrategy": "AsIs",
-			"rules":          []any{map[string]any{"type": "field", "inboundTag": []any{xrayBridgeTag}, "outboundTag": tagProxy}},
-		},
-	}
+	return "warning"
 }
 
-// AssignBridgePort writes the loopback port picked in the extension into both sides of the bridge.
-func (r *RunConfig) AssignBridgePort(port int) error {
+// AssignBridgePorts gives every Xray bridge a loopback port picked in the process that runs it,
+// writing it into the Xray socks inbound and the matching sing-box socks outbound (paired by their
+// random credentials).
+func (r *RunConfig) AssignBridgePorts(next func() (int, error)) error {
 	if r.Xray == nil {
 		return nil
 	}
+	byAuth := map[string]int{}
+	ins, _ := r.Xray["inbounds"].([]any)
+	for _, in := range ins {
+		m := in.(map[string]any)
+		port, err := next()
+		if err != nil {
+			return err
+		}
+		m["port"] = port
+		accounts := m["settings"].(map[string]any)["accounts"].([]any)
+		byAuth[accounts[0].(map[string]any)["user"].(string)] = port
+	}
 	found := 0
-	if outs, ok := r.Core["outbounds"].([]any); ok {
-		for _, o := range outs {
-			if m, ok := o.(map[string]any); ok && m["tag"] == tagProxy && m["type"] == "socks" {
+	outs, _ := r.Core["outbounds"].([]any)
+	for _, o := range outs {
+		m := o.(map[string]any)
+		if user, ok := m["username"].(string); ok && m["type"] == "socks" {
+			if port, ok := byAuth[user]; ok {
 				m["server_port"] = port
 				found++
 			}
 		}
 	}
-	if ins, ok := r.Xray["inbounds"].([]any); ok {
-		for _, i := range ins {
-			if m, ok := i.(map[string]any); ok && m["tag"] == xrayBridgeTag {
-				m["port"] = port
-				found++
-			}
-		}
-	}
-	if found != 2 {
+	if found != len(byAuth) {
 		return errors.New("xray bridge not found in config")
 	}
 	return nil

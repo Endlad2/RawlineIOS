@@ -1,0 +1,351 @@
+package rlios
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
+
+	"gopkg.in/yaml.v2"
+)
+
+// Clash / Mihomo subscriptions: a YAML document with "proxies". Every proxy is rewritten as the
+// share link of its type and goes through the same parsers, so Clash and link subscriptions give
+// identical profiles.
+
+func looksLikeClash(text string) bool {
+	for _, line := range strings.SplitN(text, "\n", 200) {
+		if strings.HasPrefix(strings.TrimSpace(line), "proxies:") {
+			return true
+		}
+	}
+	return false
+}
+
+func parseClash(text string) ([]Profile, error) {
+	var doc struct {
+		Proxies []map[string]any `yaml:"proxies"`
+	}
+	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, fmt.Errorf("clash YAML: %w", err)
+	}
+	var out []Profile
+	for _, raw := range doc.Proxies {
+		proxy := clashMap(raw)
+		name := clashString(proxy, "name")
+		link, err := clashLink(proxy)
+		if err != nil {
+			out = append(out, Profile{Name: name, Type: clashString(proxy, "type"), Note: err.Error()})
+			continue
+		}
+		p, err := ParseLink(link)
+		if err != nil {
+			out = append(out, Profile{Name: name, Type: clashString(proxy, "type"), Note: err.Error()})
+			continue
+		}
+		if name != "" {
+			p.Name = name
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// clashMap turns yaml.v2's map[interface{}]interface{} trees into map[string]any.
+func clashMap(m map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		out[k] = clashValue(v)
+	}
+	return out
+}
+
+func clashValue(v any) any {
+	switch x := v.(type) {
+	case map[any]any:
+		m := map[string]any{}
+		for k, val := range x {
+			m[fmt.Sprint(k)] = clashValue(val)
+		}
+		return m
+	case map[string]any:
+		return clashMap(x)
+	case []any:
+		for i := range x {
+			x[i] = clashValue(x[i])
+		}
+		return x
+	}
+	return v
+}
+
+func clashString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case string:
+			if v != "" {
+				return v
+			}
+		case int, int64, float64, bool:
+			return fmt.Sprint(v)
+		}
+	}
+	return ""
+}
+
+func clashBool(m map[string]any, key string) bool {
+	switch v := m[key].(type) {
+	case bool:
+		return v
+	case string:
+		return v == "true" || v == "1"
+	}
+	return false
+}
+
+func clashObj(m map[string]any, key string) map[string]any {
+	if v, ok := m[key].(map[string]any); ok {
+		return v
+	}
+	return map[string]any{}
+}
+
+func clashList(m map[string]any, key string) []string {
+	switch v := m[key].(type) {
+	case []any:
+		var out []string
+		for _, item := range v {
+			out = append(out, fmt.Sprint(item))
+		}
+		return out
+	case string:
+		return splitList(v)
+	}
+	return nil
+}
+
+func clashLink(p map[string]any) (string, error) {
+	typ := strings.ToLower(clashString(p, "type"))
+	server, port := clashString(p, "server"), clashString(p, "port")
+	if server == "" || port == "" {
+		return "", fmt.Errorf("clash %s: no server", typ)
+	}
+	host := net.JoinHostPort(strings.Trim(server, "[]"), port)
+	q := url.Values{}
+	frag := "#" + url.PathEscape(clashString(p, "name"))
+
+	tls := clashBool(p, "tls")
+	if sni := clashString(p, "servername", "sni"); sni != "" {
+		q.Set("sni", sni)
+	}
+	if clashBool(p, "skip-cert-verify") {
+		q.Set("allowInsecure", "1")
+	}
+	if fp := clashString(p, "client-fingerprint"); fp != "" {
+		q.Set("fp", fp)
+	}
+	if alpn := clashList(p, "alpn"); len(alpn) > 0 {
+		q.Set("alpn", strings.Join(alpn, ","))
+	}
+	reality := clashObj(p, "reality-opts")
+	if pbk := clashString(reality, "public-key"); pbk != "" {
+		q.Set("security", "reality")
+		q.Set("pbk", pbk)
+		if sid := clashString(reality, "short-id"); sid != "" {
+			q.Set("sid", sid)
+		}
+	} else if tls {
+		q.Set("security", "tls")
+	}
+	clashTransport(p, q)
+
+	user := func(s string) string { return url.User(s).String() }
+	switch typ {
+	case "ss":
+		cred := base64.RawURLEncoding.EncodeToString([]byte(clashString(p, "cipher") + ":" + clashString(p, "password")))
+		if plugin := clashString(p, "plugin"); plugin != "" {
+			opts := clashObj(p, "plugin-opts")
+			parts := []string{map[string]string{"obfs": "obfs-local"}[plugin]}
+			if parts[0] == "" {
+				parts[0] = plugin
+			}
+			if mode := clashString(opts, "mode"); mode != "" {
+				if plugin == "obfs" {
+					parts = append(parts, "obfs="+mode)
+				} else {
+					parts = append(parts, "mode="+mode)
+				}
+			}
+			if h := clashString(opts, "host"); h != "" {
+				if plugin == "obfs" {
+					parts = append(parts, "obfs-host="+h)
+				} else {
+					parts = append(parts, "host="+h)
+				}
+			}
+			if plugin == "v2ray-plugin" && clashBool(opts, "tls") {
+				parts = append(parts, "tls")
+			}
+			q = url.Values{"plugin": {strings.Join(parts, ";")}}
+		} else {
+			q = url.Values{}
+		}
+		if clashBool(p, "udp-over-tcp") {
+			q.Set("uot", "1")
+		}
+		return "ss://" + cred + "@" + host + "?" + q.Encode() + frag, nil
+	case "vmess":
+		v := map[string]any{"v": "2", "ps": clashString(p, "name"), "add": strings.Trim(server, "[]"), "port": port,
+			"id": clashString(p, "uuid"), "aid": clashString(p, "alterId"), "scy": firstNonEmpty(clashString(p, "cipher"), "auto"),
+			"net": firstNonEmpty(q.Get("type"), "tcp"), "path": q.Get("path"), "host": q.Get("host"),
+			"sni": q.Get("sni"), "alpn": q.Get("alpn"), "fp": q.Get("fp")}
+		if q.Get("type") == "grpc" {
+			v["path"] = q.Get("serviceName")
+		}
+		if tls {
+			v["tls"] = "tls"
+		}
+		b, _ := json.Marshal(v)
+		return "vmess://" + base64.StdEncoding.EncodeToString(b), nil
+	case "vless":
+		q.Set("encryption", firstNonEmpty(clashString(p, "encryption"), "none"))
+		if flow := clashString(p, "flow"); flow != "" {
+			q.Set("flow", flow)
+		}
+		return "vless://" + user(clashString(p, "uuid")) + "@" + host + "?" + q.Encode() + frag, nil
+	case "trojan":
+		if q.Get("security") == "" {
+			q.Set("security", "tls")
+		}
+		return "trojan://" + user(clashString(p, "password")) + "@" + host + "?" + q.Encode() + frag, nil
+	case "hysteria2", "hy2":
+		if obfs := clashString(p, "obfs"); obfs != "" {
+			q.Set("obfs", obfs)
+			q.Set("obfs-password", clashString(p, "obfs-password"))
+		}
+		if ports := clashString(p, "ports"); ports != "" && !strings.Contains(ports, ",") {
+			host = net.JoinHostPort(strings.Trim(server, "[]"), ports)
+		}
+		return "hysteria2://" + user(clashString(p, "password", "auth")) + "@" + host + "/?" + q.Encode() + frag, nil
+	case "tuic":
+		q.Set("congestion_control", firstNonEmpty(clashString(p, "congestion-controller"), "bbr"))
+		if m := clashString(p, "udp-relay-mode"); m != "" {
+			q.Set("udp_relay_mode", m)
+		}
+		return "tuic://" + url.UserPassword(clashString(p, "uuid"), clashString(p, "password")).String() + "@" + host + "?" + q.Encode() + frag, nil
+	case "socks5", "http":
+		scheme := typ
+		if typ == "http" && tls {
+			scheme = "https"
+		}
+		auth := ""
+		if u := clashString(p, "username"); u != "" {
+			auth = url.UserPassword(u, clashString(p, "password")).String() + "@"
+		}
+		return scheme + "://" + auth + host + frag, nil
+	case "anytls":
+		return "anytls://" + user(clashString(p, "password")) + "@" + host + "?" + q.Encode() + frag, nil
+	case "wireguard":
+		wq := url.Values{}
+		wq.Set("publickey", clashString(p, "public-key"))
+		var addrs []string
+		for _, k := range []string{"ip", "ipv6"} {
+			if a := clashString(p, k); a != "" {
+				addrs = append(addrs, a)
+			}
+		}
+		wq.Set("address", strings.Join(addrs, ","))
+		if psk := clashString(p, "pre-shared-key"); psk != "" {
+			wq.Set("presharedkey", psk)
+		}
+		if r := clashList(p, "reserved"); len(r) > 0 {
+			wq.Set("reserved", strings.Join(r, ","))
+		}
+		if mtu := clashString(p, "mtu"); mtu != "" {
+			wq.Set("mtu", mtu)
+		}
+		scheme := "wireguard"
+		if awg := clashObj(p, "amnezia-wg-option"); len(awg) > 0 {
+			scheme = "awg"
+			for k, v := range awg {
+				wq.Set(k, fmt.Sprint(v))
+			}
+		}
+		return scheme + "://" + url.QueryEscape(clashString(p, "private-key")) + "@" + host + "?" + wq.Encode() + frag, nil
+	case "ssr":
+		b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+		body := strings.Join([]string{strings.Trim(server, "[]"), port, clashString(p, "protocol"), clashString(p, "cipher"),
+			clashString(p, "obfs"), b64(clashString(p, "password"))}, ":") +
+			"/?remarks=" + b64(clashString(p, "name")) + "&protoparam=" + b64(clashString(p, "protocol-param")) +
+			"&obfsparam=" + b64(clashString(p, "obfs-param"))
+		return "ssr://" + b64(body), nil
+	case "snell":
+		sq := url.Values{}
+		sq.Set("version", firstNonEmpty(clashString(p, "version"), "4"))
+		obfs := clashObj(p, "obfs-opts")
+		if m := clashString(obfs, "mode"); m != "" {
+			sq.Set("obfs", m)
+			sq.Set("obfs-host", clashString(obfs, "host"))
+		}
+		return "snell://" + user(clashString(p, "psk")) + "@" + host + "?" + sq.Encode() + frag, nil
+	case "ssh":
+		return "ssh://" + url.UserPassword(clashString(p, "username"), clashString(p, "password")).String() + "@" + host + frag, nil
+	}
+	return "", fmt.Errorf("clash type %q is not supported", typ)
+}
+
+// clashTransport maps network + ws/grpc/h2/http/xhttp opts to share-link parameters.
+func clashTransport(p map[string]any, q url.Values) {
+	network := strings.ToLower(clashString(p, "network"))
+	switch network {
+	case "", "tcp":
+		return
+	case "ws":
+		q.Set("type", "ws")
+		ws := clashObj(p, "ws-opts")
+		q.Set("path", clashString(ws, "path"))
+		if h := clashString(clashObj(ws, "headers"), "Host", "host"); h != "" {
+			q.Set("host", h)
+		}
+		if ed := clashString(ws, "max-early-data"); ed != "" && ed != "0" {
+			q.Set("ed", ed)
+		}
+		if clashBool(ws, "v2ray-http-upgrade") {
+			q.Set("type", "httpupgrade")
+		}
+	case "grpc":
+		q.Set("type", "grpc")
+		q.Set("serviceName", clashString(clashObj(p, "grpc-opts"), "grpc-service-name"))
+	case "h2":
+		q.Set("type", "http")
+		h2 := clashObj(p, "h2-opts")
+		q.Set("path", clashString(h2, "path"))
+		if hosts := clashList(h2, "host"); len(hosts) > 0 {
+			q.Set("host", strings.Join(hosts, ","))
+		}
+	case "http":
+		q.Set("type", "tcp")
+		q.Set("headerType", "http")
+		h := clashObj(p, "http-opts")
+		if paths := clashList(h, "path"); len(paths) > 0 {
+			q.Set("path", paths[0])
+		}
+		if hosts := clashList(clashObj(h, "headers"), "Host"); len(hosts) > 0 {
+			q.Set("host", strings.Join(hosts, ","))
+		}
+	case "xhttp":
+		q.Set("type", "xhttp")
+		x := clashObj(p, "xhttp-opts")
+		q.Set("path", clashString(x, "path"))
+		if h := clashString(x, "host"); h != "" {
+			q.Set("host", h)
+		}
+		if m := clashString(x, "mode"); m != "" {
+			q.Set("mode", m)
+		}
+	default:
+		q.Set("type", network)
+	}
+}

@@ -1,0 +1,54 @@
+package rlios
+
+import "testing"
+
+func TestChainAndURLTest(t *testing.T) {
+	a := mustParse(t, "vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp&security=tls&sni=x.example.com&path=%2Fx#xh")
+	b := mustParse(t, "trojan://pass@t.example.com:443#t")
+	c := mustParse(t, "ss://"+"YWVzLTI1Ni1nY206c2VjcmV0"+"@ss.example.com:8388#ss")
+
+	chain, err := NewGroup("chain", "", []Profile{a, b, c})
+	if err != nil || chain.Name != "Цепочка" {
+		t.Fatalf("chain %v %+v", err, chain)
+	}
+	run, err := BuildConfig(chain, DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTag := map[string]map[string]any{}
+	for _, o := range run.Core["outbounds"].([]any) {
+		m := o.(map[string]any)
+		byTag[m["tag"].(string)] = m
+	}
+	if byTag["proxy-hop0"]["type"] != "socks" || byTag["proxy-hop1"]["detour"] != "proxy-hop0" || byTag["proxy"]["detour"] != "proxy-hop1" {
+		t.Fatalf("chain outbounds %v", byTag)
+	}
+	if run.Xray == nil || len(run.Xray["inbounds"].([]any)) != 1 {
+		t.Fatal("xray bridge missing")
+	}
+	port := 41000
+	if err := run.AssignBridgePorts(func() (int, error) { port++; return port, nil }); err != nil || byTag["proxy-hop0"]["server_port"] != 41001 {
+		t.Fatalf("ports %v %v", err, byTag["proxy-hop0"])
+	}
+
+	if _, err := NewGroup("chain", "", []Profile{b, a}); err == nil {
+		t.Fatal("Xray as a later hop accepted")
+	}
+
+	auto, err := NewGroup("urltest", "Best", []Profile{a, b, c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err = BuildConfig(auto, DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outs := run.Core["outbounds"].([]any)
+	group := outs[3].(map[string]any)
+	if group["type"] != "urltest" || group["tag"] != "proxy" || len(group["outbounds"].([]string)) != 3 {
+		t.Fatalf("urltest %v", group)
+	}
+	if _, err := NewGroup("urltest", "", []Profile{auto}); err == nil {
+		t.Fatal("nested group accepted")
+	}
+}

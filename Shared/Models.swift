@@ -13,6 +13,8 @@ struct StoredProfile: Codable, Identifiable, Hashable {
     var link: String?
     var json: String
 
+    var isGroup: Bool { type == "chain" || type == "urltest" }
+
     /// Builds profiles from the JSON array RliosParseLinks returns.
     static func fromParserOutput(_ output: String, group: String?) -> [StoredProfile] {
         guard let data = output.data(using: .utf8),
@@ -71,11 +73,14 @@ struct VPNSettings: Codable, Equatable {
     var strictRoute = false
     var directDomains: [String] = []
     var directCIDRs: [String] = []
+    var directRU = false
+    var ruleSets: [RuleSet] = []
 
     enum CodingKeys: String, CodingKey {
         case logLevel = "log_level", remoteDNS = "remote_dns", directDNS = "direct_dns", mtu, ipv6
         case bypassLAN = "bypass_lan", sniff, strictRoute = "strict_route"
         case directDomains = "direct_domains", directCIDRs = "direct_cidrs"
+        case directRU = "direct_ru", ruleSets = "rule_sets"
     }
 
     init() {}
@@ -93,6 +98,8 @@ struct VPNSettings: Codable, Equatable {
         strictRoute = try c.decodeIfPresent(Bool.self, forKey: .strictRoute) ?? d.strictRoute
         directDomains = try c.decodeIfPresent([String].self, forKey: .directDomains) ?? []
         directCIDRs = try c.decodeIfPresent([String].self, forKey: .directCIDRs) ?? []
+        directRU = try c.decodeIfPresent(Bool.self, forKey: .directRU) ?? false
+        ruleSets = try c.decodeIfPresent([RuleSet].self, forKey: .ruleSets) ?? []
     }
 
     static func load() -> VPNSettings {
@@ -108,5 +115,28 @@ struct VPNSettings: Codable, Equatable {
     var json: String {
         guard let data = try? JSONEncoder().encode(self) else { return "" }
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+/// Mirrors rlios.RuleSet: a remote sing-box rule-set sent direct, through the proxy or blocked.
+struct RuleSet: Codable, Equatable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var url: String
+    var action: String
+
+    enum CodingKeys: String, CodingKey { case name, url, action }
+
+    init(name: String, url: String, action: String) {
+        self.name = name
+        self.url = url
+        self.action = action
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        url = try c.decode(String.self, forKey: .url)
+        action = try c.decodeIfPresent(String.self, forKey: .action) ?? "proxy"
     }
 }

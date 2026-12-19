@@ -54,6 +54,8 @@ func EditableJSON(profileJSON string) (string, error) {
 	}
 	var obj map[string]any
 	switch {
+	case len(profile.Members) > 0:
+		return "", errors.New("groups are edited by building a new one")
 	case profile.Xray != nil:
 		obj = profile.Xray
 	case profile.Outbound != nil:
@@ -88,6 +90,21 @@ func ProfileFromEditor(name, editedJSON string) (string, error) {
 	p.Link = ""
 	if name != "" {
 		p.Name = name
+	}
+	b, err := json.Marshal(p)
+	return string(b), err
+}
+
+// NewGroupJSON makes a chain ("chain") or auto-select ("urltest") profile from a JSON array of
+// stored profiles and returns its profile JSON.
+func NewGroupJSON(kind, name, membersJSON string) (string, error) {
+	var members []Profile
+	if err := json.Unmarshal([]byte(membersJSON), &members); err != nil {
+		return "", errors.New("members: " + err.Error())
+	}
+	p, err := NewGroup(kind, name, members)
+	if err != nil {
+		return "", err
 	}
 	b, err := json.Marshal(p)
 	return string(b), err

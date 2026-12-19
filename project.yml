@@ -46,6 +46,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: Камера нужна, чтобы сканировать QR-коды с настройками серверов.
         CFBundleURLTypes:
           - CFBundleURLName: app.rawline.ios.import
             CFBundleURLSchemes: [rawline]

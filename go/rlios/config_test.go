@@ -105,7 +105,7 @@ func TestXHTTPGoesThroughXrayBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run.AssignBridgePort(40123); err != nil {
+	if err := run.AssignBridgePorts(func() (int, error) { return 40123, nil }); err != nil {
 		t.Fatal(err)
 	}
 	proxy := run.Core["outbounds"].([]any)[0].(map[string]any)
@@ -170,5 +170,36 @@ func TestEditorRoundTrip(t *testing.T) {
 	out, err = ProfileFromEditor("x", `{"protocol":"vless","settings":{"vnext":[]},"streamSettings":{"network":"xhttp"}}`)
 	if err != nil || !strings.Contains(out, `"xray"`) {
 		t.Fatalf("xray %v %s", err, out)
+	}
+}
+
+func TestRoutingRules(t *testing.T) {
+	s := DefaultSettings()
+	s.DirectRU = true
+	s.RuleSets = []RuleSet{{Name: "ads", URL: "https://example.com/ads.srs", Action: "block"}, {Name: "x", URL: "https://example.com/x.json", Action: "proxy"}}
+	cfg := buildFor(t, "trojan://pass@t.example.com:443#t", s)
+	sets := get(cfg, "route", "rule_set").([]any)
+	if len(sets) != 3 || sets[2].(map[string]any)["format"] != "source" || sets[0].(map[string]any)["download_detour"] != "direct" {
+		t.Fatalf("rule sets %v", sets)
+	}
+	rules := get(cfg, "route", "rules").([]any)
+	var reject, ru bool
+	for _, r := range rules {
+		m := r.(map[string]any)
+		if m["action"] == "reject" {
+			reject = true
+		}
+		if v, ok := m["domain_suffix"].([]any); ok && v[0] == "ru" {
+			ru = true
+		}
+	}
+	if !reject || !ru || get(cfg, "experimental", "cache_file", "enabled") != true {
+		t.Fatalf("rules %v", rules)
+	}
+	s.RuleSets = []RuleSet{{URL: "http://insecure.example/x.srs"}}
+	raw, _ := json.Marshal(mustParse(t, "trojan://pass@t.example.com:443#t"))
+	settings, _ := json.Marshal(s)
+	if _, err := BuildConfigJSON(string(raw), string(settings)); err == nil {
+		t.Fatal("http rule-set accepted")
 	}
 }

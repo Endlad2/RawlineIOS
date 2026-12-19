@@ -27,6 +27,9 @@ type Profile struct {
 	Native    bool           `json:"native,omitempty"`
 	Supported bool           `json:"supported"`
 	Note      string         `json:"note,omitempty"`
+	// Members of a group profile: Type "chain" (traffic enters Members[0] first, leaves the last)
+	// or "urltest" (the core picks the fastest member). See groups.go.
+	Members []Profile `json:"members,omitempty"`
 }
 
 // Schemes RawlineMobile imports that run through a native client process on Android. On iOS each
@@ -60,6 +63,17 @@ func ParseText(text string) ([]Profile, error) {
 		if profiles, err := parseJSON(text); err == nil {
 			return profiles, nil
 		}
+	}
+	if looksLikeOvpn(text) {
+		p, err := parseOvpn(text)
+		if err != nil {
+			return nil, fmt.Errorf("openvpn: %w", err)
+		}
+		p.Supported = true
+		return []Profile{p}, nil
+	}
+	if looksLikeClash(text) {
+		return parseClash(text)
 	}
 	if !strings.Contains(text, "://") {
 		if decoded, ok := decodeBase64(text); ok && strings.Contains(decoded, "://") {

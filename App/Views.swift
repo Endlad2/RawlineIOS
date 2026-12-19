@@ -1,6 +1,7 @@
 import RawlineCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct HomeView: View {
     @EnvironmentObject private var store: ProfileStore
@@ -69,6 +70,9 @@ struct ProfilesView: View {
     @State private var importText = ""
     @State private var editing: EditorTarget?
     @State private var choosingWarp = false
+    @State private var buildingGroup = false
+    @State private var scanning = false
+    @State private var importingFile = false
 
     var body: some View {
         NavigationStack {
@@ -101,10 +105,13 @@ struct ProfilesView: View {
                                        exitInfo: store.exitInfo[profile.id])
                         }
                         .swipeActions(edge: .leading) {
-                            Button("Изменить") { editing = EditorTarget(profile: profile) }.tint(.blue)
+                            if !profile.isGroup {
+                                Button("Изменить") { editing = EditorTarget(profile: profile) }.tint(.blue)
+                            }
                         }
                         .contextMenu {
                             Button { editing = EditorTarget(profile: profile) } label: { Label("Изменить", systemImage: "pencil") }
+                                .disabled(profile.isGroup)
                             Button { store.ipTest(profile) } label: { Label("Узнать IP и страну", systemImage: "globe") }
                                 .disabled(!profile.supported)
                             if let link = profile.link {
@@ -131,10 +138,14 @@ struct ProfilesView: View {
                         Button {
                             if let text = UIPasteboard.general.string { Task { await store.importText(text) } }
                         } label: { Label("Из буфера обмена", systemImage: "doc.on.clipboard") }
+                        Button { scanning = true } label: { Label("Сканировать QR", systemImage: "qrcode.viewfinder") }
+                        Button { importingFile = true } label: { Label("Из файла (.ovpn, .yaml, .json, .txt)", systemImage: "doc") }
                         Button { showingImport = true } label: { Label("Ввести ссылку или подписку", systemImage: "link") }
                         Button { editing = EditorTarget(profile: nil) } label: { Label("Вручную (JSON)", systemImage: "curlybraces") }
                         Button { choosingWarp = true } label: { Label("Cloudflare WARP", systemImage: "cloud") }
                             .disabled(store.registeringWarp)
+                        Button { buildingGroup = true } label: { Label("Цепочка или автовыбор", systemImage: "point.3.connected.trianglepath.dotted") }
+                            .disabled(store.db.profiles.isEmpty)
                     } label: { Image(systemName: "plus") }
                 }
             }
@@ -144,6 +155,21 @@ struct ProfilesView: View {
                 Button("Отмена", role: .cancel) {}
             } message: {
                 Text("Регистрирует бесплатное устройство в Cloudflare WARP и добавляет его как сервер.")
+            }
+            .sheet(isPresented: $buildingGroup) { GroupBuilderView() }
+            .sheet(isPresented: $scanning) {
+                QRScannerView { code in Task { await store.importText(code) } }
+            }
+            .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data, .text, .json, .yaml], allowsMultipleSelection: false) { result in
+                guard case .success(let urls) = result, let url = urls.first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url), data.count < 4 << 20 {
+                    let text = String(decoding: data, as: UTF8.self)
+                    Task { await store.importText(text) }
+                } else {
+                    store.message = "Не удалось прочитать файл"
+                }
             }
             .sheet(item: $editing) { target in
                 ProfileEditorView(original: target.profile)
@@ -211,6 +237,18 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Прямой DNS", text: $store.settings.directDNS)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                Section {
+                    Toggle("Российские сайты напрямую", isOn: $store.settings.directRU)
+                    NavigationLink {
+                        RuleSetsView()
+                    } label: {
+                        LabeledContent("Списки правил", value: "\(store.settings.ruleSets.count)")
+                    }
+                } header: {
+                    Text("Маршрутизация")
+                } footer: {
+                    Text("Домены .ru/.su/.рф и российские IP идут мимо прокси. Списки правил (sing-box .srs/.json по https) скачиваются напрямую раз в неделю; большие списки занимают память туннеля.")
                 }
                 Section("Туннель") {
                     Toggle("IPv6", isOn: $store.settings.ipv6)
@@ -329,5 +367,50 @@ struct ProfileEditorView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// User rule-sets: remote sing-box rule-sets, each sent direct, through the proxy or blocked.
+struct RuleSetsView: View {
+    @EnvironmentObject private var store: ProfileStore
+    @State private var name = ""
+    @State private var url = ""
+    @State private var action = "direct"
+
+    private static let actions = [("direct", "Напрямую"), ("proxy", "Через прокси"), ("block", "Блокировать")]
+
+    var body: some View {
+        Form {
+            Section("Списки") {
+                if store.settings.ruleSets.isEmpty {
+                    Text("Нет списков").foregroundStyle(.secondary)
+                }
+                ForEach(store.settings.ruleSets) { set in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(set.name.isEmpty ? set.url : set.name)
+                        Text(Self.actions.first { $0.0 == set.action }?.1 ?? set.action)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .onDelete { store.settings.ruleSets.remove(atOffsets: $0) }
+                .onMove { store.settings.ruleSets.move(fromOffsets: $0, toOffset: $1) }
+            }
+            Section("Добавить") {
+                TextField("Название", text: $name)
+                TextField("https://…/geosite-xxx.srs", text: $url)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                Picker("Действие", selection: $action) {
+                    ForEach(Self.actions, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Button("Добавить") {
+                    store.settings.ruleSets.append(RuleSet(name: name, url: url.trimmingCharacters(in: .whitespaces), action: action))
+                    name = ""
+                    url = ""
+                }
+                .disabled(!url.lowercased().hasPrefix("https://"))
+            }
+        }
+        .navigationTitle("Списки правил")
+        .toolbar { EditButton() }
     }
 }

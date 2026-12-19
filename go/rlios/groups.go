@@ -1,0 +1,153 @@
+package rlios
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+)
+
+// proxySet collects the sing-box outbounds/endpoints and the Xray pieces for one or more profiles,
+// so single profiles, chains, auto-select groups and probe configs are built the same way.
+type proxySet struct {
+	outbounds, endpoints       []any
+	xrayIn, xrayOut, xrayRules []any
+}
+
+// add puts profile p in the set under tag. detour, when set, is the tag p dials through.
+func (s *proxySet) add(p Profile, tag, detour string) error {
+	switch p.Type {
+	case "chain":
+		return s.addChain(p, tag, detour)
+	case "urltest":
+		return s.addURLTest(p, tag, detour)
+	}
+	if !p.Supported || (p.Outbound == nil && p.Xray == nil) {
+		return fmt.Errorf("%s: %s", firstNonEmpty(p.Name, p.Type), firstNonEmpty(p.Note, "not supported on iOS yet"))
+	}
+	if p.Xray != nil {
+		if detour != "" {
+			return fmt.Errorf("%s: an Xray profile can only be the first hop of a chain", firstNonEmpty(p.Name, p.Type))
+		}
+		auth := randomAuth()
+		out := copyMap(p.Xray)
+		out["tag"] = tag
+		inTag := tag + "-in"
+		s.xrayOut = append(s.xrayOut, out)
+		s.xrayIn = append(s.xrayIn, map[string]any{
+			"tag": inTag, "listen": "127.0.0.1", "port": 0, "protocol": "socks",
+			"settings": map[string]any{"auth": "password", "udp": true, "ip": "127.0.0.1",
+				"accounts": []any{map[string]any{"user": auth, "pass": auth}}},
+		})
+		s.xrayRules = append(s.xrayRules, map[string]any{"type": "field", "inboundTag": []any{inTag}, "outboundTag": tag})
+		s.outbounds = append(s.outbounds, map[string]any{"type": "socks", "tag": tag, "server": "127.0.0.1",
+			"server_port": 0, "version": "5", "username": auth, "password": auth})
+		return nil
+	}
+	out := copyMap(p.Outbound)
+	if _, ok := out["type"].(string); !ok {
+		return errors.New("outbound has no type")
+	}
+	out["tag"] = tag
+	if detour != "" {
+		out["detour"] = detour
+	}
+	if p.Endpoint {
+		s.endpoints = append(s.endpoints, out)
+	} else {
+		s.outbounds = append(s.outbounds, out)
+	}
+	return nil
+}
+
+func (s *proxySet) addChain(p Profile, tag, detour string) error {
+	if len(p.Members) < 2 {
+		return errors.New("a chain needs at least two servers")
+	}
+	prev := detour
+	for i, m := range p.Members {
+		if len(m.Members) > 0 {
+			return errors.New("groups cannot be nested")
+		}
+		hop := tag + "-hop" + strconv.Itoa(i)
+		if i == len(p.Members)-1 {
+			hop = tag
+		}
+		if err := s.add(m, hop, prev); err != nil {
+			return err
+		}
+		prev = hop
+	}
+	return nil
+}
+
+func (s *proxySet) addURLTest(p Profile, tag, detour string) error {
+	if len(p.Members) == 0 {
+		return errors.New("the group is empty")
+	}
+	var tags []string
+	for i, m := range p.Members {
+		if len(m.Members) > 0 {
+			return errors.New("groups cannot be nested")
+		}
+		t := tag + "-" + strconv.Itoa(i)
+		if err := s.add(m, t, detour); err != nil {
+			return err
+		}
+		tags = append(tags, t)
+	}
+	// Probe every 5 minutes, and only while the tunnel carries traffic (idle_timeout), so the group
+	// costs the extension almost nothing between uses.
+	s.outbounds = append(s.outbounds, map[string]any{
+		"type": "urltest", "tag": tag, "outbounds": tags,
+		"url": "https://www.gstatic.com/generate_204", "interval": "5m", "tolerance": 80, "idle_timeout": "30m",
+	})
+	return nil
+}
+
+// xray returns the Xray config for the collected bridges, nil when there are none.
+func (s *proxySet) xray(logLevel string) map[string]any {
+	if len(s.xrayOut) == 0 {
+		return nil
+	}
+	return map[string]any{
+		"log": map[string]any{"loglevel": xrayLogLevel(logLevel), "access": "none"},
+		// iOS memory budget: 4 KB per connection buffer, idle and half-closed streams released fast.
+		"policy": map[string]any{
+			"levels": map[string]any{"0": map[string]any{
+				"handshake": 4, "connIdle": 120, "uplinkOnly": 1, "downlinkOnly": 1, "bufferSize": 4,
+			}},
+		},
+		"inbounds":  s.xrayIn,
+		"outbounds": s.xrayOut,
+		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": s.xrayRules},
+	}
+}
+
+func copyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// NewGroup makes a chain or auto-select profile out of stored profiles.
+func NewGroup(kind, name string, members []Profile) (Profile, error) {
+	if kind != "chain" && kind != "urltest" {
+		return Profile{}, fmt.Errorf("unknown group type %q", kind)
+	}
+	for _, m := range members {
+		if len(m.Members) > 0 {
+			return Profile{}, errors.New("groups cannot be nested")
+		}
+	}
+	p := Profile{Name: name, Type: kind, Members: members, Supported: true}
+	var set proxySet
+	if err := set.add(p, tagProxy, ""); err != nil {
+		return Profile{}, err
+	}
+	if name == "" {
+		p.Name = map[string]string{"chain": "Цепочка", "urltest": "Автовыбор"}[kind]
+	}
+	return p, nil
+}

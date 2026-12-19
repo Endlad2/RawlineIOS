@@ -23,6 +23,36 @@ type Settings struct {
 	// for a consumer app, see PORTING.md).
 	DirectDomains []string `json:"direct_domains,omitempty"`
 	DirectCIDRs   []string `json:"direct_cidrs,omitempty"`
+	// DirectRU sends Russian sites straight out: .ru/.su/.рф by suffix (free) and Russian IP ranges
+	// by SagerNet's geoip-ru rule-set (a few hundred KB in memory).
+	DirectRU bool `json:"direct_ru,omitempty"`
+	// RuleSets are user rule-sets (sing-box .srs or .json by URL), each sent direct, through the
+	// proxy or blocked, in this order.
+	RuleSets []RuleSet `json:"rule_sets,omitempty"`
+}
+
+// RuleSet is one remote sing-box rule-set the user added.
+type RuleSet struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Action string `json:"action"` // direct, proxy or block
+}
+
+const geoipRU = "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs"
+
+// Rule-sets are fetched directly (not through a proxy that may itself be blocked) once a week and
+// kept in the core's cache file between starts.
+func remoteRuleSet(tag, link string) (map[string]any, error) {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("rule-set %q: an https URL is required", link)
+	}
+	format := "binary"
+	if strings.HasSuffix(strings.ToLower(u.Path), ".json") {
+		format = "source"
+	}
+	return map[string]any{"type": "remote", "tag": tag, "format": format, "url": link,
+		"download_detour": tagDirect, "update_interval": "168h"}, nil
 }
 
 func DefaultSettings() Settings {
@@ -94,7 +124,7 @@ func dnsServer(tag, address, detour string) (map[string]any, error) {
 }
 
 // RunConfig is what the extension runs: a sing-box config and, for Xray profiles, an Xray config
-// behind a loopback SOCKS bridge whose port the extension assigns (AssignBridgePort).
+// behind loopback SOCKS bridges whose ports the running process assigns (AssignBridgePorts).
 type RunConfig struct {
 	Core map[string]any `json:"core"`
 	Xray map[string]any `json:"xray,omitempty"`
@@ -104,9 +134,6 @@ type RunConfig struct {
 
 // BuildConfig assembles the configs the extension runs for one profile.
 func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
-	if !profile.Supported || (profile.Outbound == nil && profile.Xray == nil) {
-		return RunConfig{}, fmt.Errorf("%s: %s", profile.Type, firstNonEmpty(profile.Note, "not supported on iOS yet"))
-	}
 	d := DefaultSettings()
 	if settings.LogLevel == "" {
 		settings.LogLevel = d.LogLevel
@@ -116,22 +143,14 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	}
 
 	var run RunConfig
-	proxy := map[string]any{}
-	if profile.Xray != nil {
-		auth := randomAuth()
-		run.Xray = xrayRunConfig(profile.Xray, auth, settings.LogLevel)
-		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
-		proxy = map[string]any{"type": "socks", "server": "127.0.0.1", "server_port": 0, "version": "5",
-			"username": auth, "password": auth}
-	} else {
-		for k, v := range profile.Outbound {
-			proxy[k] = v
-		}
-		if _, ok := proxy["type"].(string); !ok {
-			return RunConfig{}, errors.New("outbound has no type")
-		}
+	var set proxySet
+	if err := set.add(profile, tagProxy, ""); err != nil {
+		return RunConfig{}, err
 	}
-	proxy["tag"] = tagProxy
+	if x := set.xray(settings.LogLevel); x != nil {
+		run.Xray = x
+		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
+	}
 
 	remoteDNS, err := dnsServer(tagDNSRemote, settings.RemoteDNS, tagProxy)
 	if err != nil {
@@ -163,10 +182,42 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	if len(settings.DirectCIDRs) > 0 {
 		rules = append(rules, map[string]any{"ip_cidr": settings.DirectCIDRs, "outbound": tagDirect})
 	}
+	var ruleSets []any
+	ruSuffixes := []string{"ru", "su", "xn--p1ai"}
+	if settings.DirectRU {
+		rs, _ := remoteRuleSet("geoip-ru", geoipRU)
+		ruleSets = append(ruleSets, rs)
+		rules = append(rules,
+			map[string]any{"domain_suffix": ruSuffixes, "outbound": tagDirect},
+			map[string]any{"rule_set": []string{"geoip-ru"}, "outbound": tagDirect})
+	}
+	for i, r := range settings.RuleSets {
+		tag := "user-" + strconv.Itoa(i)
+		rs, err := remoteRuleSet(tag, r.URL)
+		if err != nil {
+			return RunConfig{}, err
+		}
+		ruleSets = append(ruleSets, rs)
+		rule := map[string]any{"rule_set": []string{tag}}
+		switch r.Action {
+		case "direct":
+			rule["outbound"] = tagDirect
+		case "block":
+			rule["action"] = "reject"
+		case "proxy", "":
+			rule["outbound"] = tagProxy
+		default:
+			return RunConfig{}, fmt.Errorf("rule-set %q: unknown action %q", r.Name, r.Action)
+		}
+		rules = append(rules, rule)
+	}
 
 	dnsRules := []any{}
 	if len(settings.DirectDomains) > 0 {
 		dnsRules = append(dnsRules, map[string]any{"domain_suffix": settings.DirectDomains, "server": tagDNSDirect})
+	}
+	if settings.DirectRU {
+		dnsRules = append(dnsRules, map[string]any{"domain_suffix": ruSuffixes, "server": tagDNSDirect})
 	}
 
 	tun := map[string]any{
@@ -190,7 +241,7 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 			"strategy": strategy,
 		},
 		"inbounds":  []any{tun},
-		"outbounds": []any{map[string]any{"type": "direct", "tag": tagDirect}},
+		"outbounds": append(set.outbounds, map[string]any{"type": "direct", "tag": tagDirect}),
 		"route": map[string]any{
 			"rules":                   rules,
 			"final":                   tagProxy,
@@ -202,10 +253,13 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		// heavy transports (xhttp through Xray, QUIC) shed load instead of jetsam killing the tunnel.
 		"services": []any{map[string]any{"type": "oom-killer", "tag": "oom-killer"}},
 	}
-	if profile.Endpoint {
-		config["endpoints"] = []any{proxy}
-	} else {
-		config["outbounds"] = append([]any{proxy}, config["outbounds"].([]any)...)
+	if len(set.endpoints) > 0 {
+		config["endpoints"] = set.endpoints
+	}
+	if len(ruleSets) > 0 {
+		config["route"].(map[string]any)["rule_set"] = ruleSets
+		// Keeps downloaded rule-sets between starts (relative to the core's working directory).
+		config["experimental"] = map[string]any{"cache_file": map[string]any{"enabled": true, "path": "cache.db"}}
 	}
 	run.Core = config
 	return run, nil
@@ -229,46 +283,23 @@ func ProbeTag(i int) string { return "probe-" + strconv.Itoa(i) }
 // returned in skipped (index -> reason). Bridge ports are 0 until AssignProbePorts.
 func BuildProbeConfig(profiles []Profile, settings Settings) (RunConfig, map[int]string, error) {
 	skipped := map[int]string{}
-	var outbounds, endpoints, xrayInbounds, xrayOutbounds, xrayRules []any
+	var set proxySet
 	for i, p := range profiles {
-		tag := ProbeTag(i)
-		switch {
-		case !p.Supported || (p.Outbound == nil && p.Xray == nil):
-			skipped[i] = firstNonEmpty(p.Note, "not supported on iOS yet")
-		case p.Xray != nil:
-			auth := randomAuth()
-			out := map[string]any{}
-			for k, v := range p.Xray {
-				out[k] = v
-			}
-			out["tag"] = tag
-			xrayOutbounds = append(xrayOutbounds, out)
-			inTag := tag + "-in"
-			xrayInbounds = append(xrayInbounds, map[string]any{
-				"tag": inTag, "listen": "127.0.0.1", "port": 0, "protocol": "socks",
-				"settings": map[string]any{"auth": "password", "udp": true, "ip": "127.0.0.1",
-					"accounts": []any{map[string]any{"user": auth, "pass": auth}}},
-			})
-			xrayRules = append(xrayRules, map[string]any{"type": "field", "inboundTag": []any{inTag}, "outboundTag": tag})
-			outbounds = append(outbounds, map[string]any{"type": "socks", "tag": tag, "server": "127.0.0.1",
-				"server_port": 0, "version": "5", "username": auth, "password": auth})
-		default:
-			out := map[string]any{}
-			for k, v := range p.Outbound {
-				out[k] = v
-			}
-			out["tag"] = tag
-			if p.Endpoint {
-				endpoints = append(endpoints, out)
-			} else {
-				outbounds = append(outbounds, out)
-			}
+		// Each profile in a scratch set first, so a broken one leaves no half-added pieces.
+		var one proxySet
+		if err := one.add(p, ProbeTag(i), ""); err != nil {
+			skipped[i] = err.Error()
+			continue
 		}
+		set.outbounds = append(set.outbounds, one.outbounds...)
+		set.endpoints = append(set.endpoints, one.endpoints...)
+		set.xrayIn = append(set.xrayIn, one.xrayIn...)
+		set.xrayOut = append(set.xrayOut, one.xrayOut...)
+		set.xrayRules = append(set.xrayRules, one.xrayRules...)
 	}
-	if len(outbounds)+len(endpoints) == 0 {
+	if len(skipped) == len(profiles) {
 		return RunConfig{}, skipped, errors.New("nothing to test")
 	}
-	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": tagDirect})
 	strategy := "prefer_ipv4"
 	if !settings.IPv6 {
 		strategy = "ipv4_only"
@@ -276,48 +307,16 @@ func BuildProbeConfig(profiles []Profile, settings Settings) (RunConfig, map[int
 	core := map[string]any{
 		"log":       map[string]any{"level": "warn"},
 		"dns":       map[string]any{"servers": []any{map[string]any{"type": "local", "tag": tagDNSDirect}}, "strategy": strategy},
-		"outbounds": outbounds,
+		"outbounds": append(set.outbounds, map[string]any{"type": "direct", "tag": tagDirect}),
 		"route":     map[string]any{"final": tagDirect, "default_domain_resolver": tagDNSDirect},
 	}
-	if len(endpoints) > 0 {
-		core["endpoints"] = endpoints
+	if len(set.endpoints) > 0 {
+		core["endpoints"] = set.endpoints
 	}
 	run := RunConfig{Core: core}
-	if len(xrayOutbounds) > 0 {
-		run.Xray = map[string]any{
-			"log":       map[string]any{"loglevel": "warning", "access": "none"},
-			"inbounds":  xrayInbounds,
-			"outbounds": xrayOutbounds,
-			"routing":   map[string]any{"domainStrategy": "AsIs", "rules": xrayRules},
-		}
+	if x := set.xray("warn"); x != nil {
+		run.Xray = x
 		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
 	}
 	return run, skipped, nil
-}
-
-// AssignProbePorts gives every probe bridge its loopback port (ports[k] for the k-th Xray profile).
-func (r *RunConfig) AssignProbePorts(next func() (int, error)) error {
-	if r.Xray == nil {
-		return nil
-	}
-	byAuth := map[string]int{}
-	for _, in := range r.Xray["inbounds"].([]any) {
-		m := in.(map[string]any)
-		port, err := next()
-		if err != nil {
-			return err
-		}
-		m["port"] = port
-		accounts := m["settings"].(map[string]any)["accounts"].([]any)
-		byAuth[accounts[0].(map[string]any)["user"].(string)] = port
-	}
-	for _, o := range r.Core["outbounds"].([]any) {
-		m := o.(map[string]any)
-		if user, ok := m["username"].(string); ok && m["type"] == "socks" {
-			if port, ok := byAuth[user]; ok {
-				m["server_port"] = port
-			}
-		}
-	}
-	return nil
 }

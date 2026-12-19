@@ -7,11 +7,17 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net/url"
 	"os"
+	"strings"
+	"time"
 
 	"RawlineCore/mobile"
 	"RawlineCore/rlios"
@@ -28,6 +34,52 @@ func masqueSample() string {
 	return "masque://" + url.QueryEscape(base64.StdEncoding.EncodeToString(ownDER)) +
 		"@engage.cloudflareclient.com:443?publickey=" + url.QueryEscape(base64.StdEncoding.EncodeToString(peerDER)) +
 		"&address=172.16.0.2,2606:4700:110:8a36::2&network=h3"
+}
+
+// check builds a tunnel config for p and runs both core checkers on it.
+func check(p rlios.Profile) error {
+	settings := rlios.DefaultSettings()
+	// Routing features ride along so their config is checked too.
+	settings.DirectRU = true
+	settings.RuleSets = []rlios.RuleSet{{Name: "ads", URL: "https://example.com/ads.srs", Action: "block"}}
+	run, err := rlios.BuildConfig(p, settings)
+	if err != nil {
+		return err
+	}
+	port := 42000
+	if err := run.AssignBridgePorts(func() (int, error) { port++; return port, nil }); err != nil {
+		return err
+	}
+	core, _ := json.Marshal(run.Core)
+	if err := mobile.CheckConfig(string(core)); err != nil {
+		return err
+	}
+	if run.Xray != nil {
+		x, _ := json.Marshal(run.Xray)
+		return mobile.CheckXrayConfig(string(x))
+	}
+	return nil
+}
+
+// ovpnSample is a client config with a real self-signed CA and a tls-crypt key.
+func ovpnSample() string {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "rlcheck CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	secret := make([]byte, 256)
+	_, _ = rand.Read(secret)
+	var static strings.Builder
+	static.WriteString("-----BEGIN OpenVPN Static key V1-----\n")
+	for i := 0; i < 256; i += 16 {
+		static.WriteString(hex.EncodeToString(secret[i:i+16]) + "\n")
+	}
+	static.WriteString("-----END OpenVPN Static key V1-----\n")
+	return "client\ndev tun\nproto udp\nremote vpn.example.com 1194\nremote vpn2.example.com 443 tcp\n" +
+		"cipher AES-256-GCM\nauth SHA256\nremote-cert-tls server\n<auth-user-pass>\nuser\npass\n</auth-user-pass>\n" +
+		"<ca>\n" + string(ca) + "</ca>\n<tls-crypt>\n" + static.String() + "</tls-crypt>\n"
 }
 
 func main() {
@@ -76,7 +128,8 @@ func main() {
 			failed++
 			continue
 		}
-		_ = run.AssignBridgePort(40000)
+		bridge := 40000
+		_ = run.AssignBridgePorts(func() (int, error) { bridge++; return bridge, nil })
 		core, _ := json.Marshal(run.Core)
 		if err := mobile.CheckConfig(string(core)); err != nil {
 			fmt.Println("CORE FAIL", p.Type, err)
@@ -93,6 +146,39 @@ func main() {
 		}
 		fmt.Println("ok", p.Type, p.Xray != nil)
 	}
+	// Groups and an OpenVPN file go through the same checkers.
+	var parsed []rlios.Profile
+	for _, link := range links[:8] {
+		if profiles, err := rlios.ParseText(link); err == nil {
+			parsed = append(parsed, profiles[0])
+		}
+	}
+	extra := map[string]func() (rlios.Profile, error){
+		"chain": func() (rlios.Profile, error) {
+			return rlios.NewGroup("chain", "", []rlios.Profile{parsed[2], parsed[5], parsed[6]})
+		},
+		"urltest": func() (rlios.Profile, error) { return rlios.NewGroup("urltest", "", parsed) },
+		"openvpn": func() (rlios.Profile, error) {
+			profiles, err := rlios.ParseText(ovpnSample())
+			if err != nil {
+				return rlios.Profile{}, err
+			}
+			return profiles[0], nil
+		},
+	}
+	for name, make := range extra {
+		p, err := make()
+		if err == nil {
+			err = check(p)
+		}
+		if err != nil {
+			fmt.Println("FAIL", name, err)
+			failed++
+		} else {
+			fmt.Println("ok", name)
+		}
+	}
+
 	// All of them in one probe config, as the app's ping test builds it.
 	var all []rlios.Profile
 	for _, link := range links {
@@ -103,7 +189,7 @@ func main() {
 	probe, skipped, err := rlios.BuildProbeConfig(all, rlios.DefaultSettings())
 	port := 41000
 	if err == nil {
-		err = probe.AssignProbePorts(func() (int, error) { port++; return port, nil })
+		err = probe.AssignBridgePorts(func() (int, error) { port++; return port, nil })
 	}
 	if err == nil {
 		core, _ := json.Marshal(probe.Core)

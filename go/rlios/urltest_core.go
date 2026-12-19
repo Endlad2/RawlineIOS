@@ -40,7 +40,7 @@ func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callba
 		callback.OnDone()
 		return nil
 	}
-	if err := run.AssignProbePorts(freeLoopbackPort); err != nil {
+	if err := run.AssignBridgePorts(freeLoopbackPort); err != nil {
 		return err
 	}
 	core, err := json.Marshal(run.Core)
@@ -116,7 +116,7 @@ func IPTest(profilesJSON, settingsJSON string, callback IPTestCallback) error {
 		callback.OnDone()
 		return nil
 	}
-	if err := run.AssignProbePorts(freeLoopbackPort); err != nil {
+	if err := run.AssignBridgePorts(freeLoopbackPort); err != nil {
 		return err
 	}
 	core, err := json.Marshal(run.Core)
