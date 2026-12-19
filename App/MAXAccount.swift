@@ -18,29 +18,47 @@ final class MAXAccountStore: ObservableObject {
         var userAgent: [String: String]
     }
 
-    @Published private(set) var binding: Binding?
-    private let account = "max-account"
+    /// Nine slots as RawlineMobile's AccountLab.maxSlots ("max", "max-2".."max-9"); slot 1 keeps the old item.
+    static let slots = Array(1...9)
+    @Published private(set) var bindings: [Int: Binding] = [:]
 
-    init() { binding = Self.read(account) }
+    /// The first bound account (what a profile without its own choice runs on).
+    var binding: Binding? { Self.slots.lazy.compactMap { self.bindings[$0] }.first }
+    var linkedSlots: [Int] { Self.slots.filter { bindings[$0] != nil } }
+    var freeSlot: Int? { Self.slots.first { bindings[$0] == nil } }
 
-    func save(_ binding: Binding) {
-        Self.write(binding, account)
-        self.binding = binding
+    init() {
+        for slot in Self.slots { bindings[slot] = Self.read(Self.account(slot)) }
     }
 
-    func unlink() {
-        Self.write(nil, account)
-        binding = nil
+    private static func account(_ slot: Int) -> String { slot == 1 ? "max-account" : "max-account-max-\(slot)" }
+
+    func save(_ binding: Binding, slot: Int) {
+        Self.write(binding, Self.account(slot))
+        bindings[slot] = binding
+    }
+
+    func unlink(slot: Int) {
+        Self.write(nil, Self.account(slot))
+        bindings[slot] = nil
+        guard linkedSlots.isEmpty else { return }
         WKWebsiteDataStore.default().fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
             let max = records.filter { $0.displayName.hasSuffix("max.ru") }
             WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: max) {}
         }
     }
 
-    /// The settings' "max_account" (rlios.MAXAccount).
-    func settingsValue() throws -> [String: Any] {
-        guard let binding else { throw VKError("Привяжите аккаунт MAX: Настройки → Аккаунт MAX") }
-        return ["token": binding.token, "group": binding.group, "device_id": binding.device, "user_agent": binding.userAgent]
+    /// The settings' "max_account" (rlios.MAXAccount) of a slot, or of the first bound one.
+    func settingsValue(slot: Int? = nil) throws -> [String: Any] {
+        let chosen: Binding?
+        if let slot {
+            guard let b = bindings[slot] else { throw VKError("Аккаунт MAX профиля отвязан: выберите другой в меню профиля") }
+            chosen = b
+        } else {
+            chosen = binding
+        }
+        guard let chosen else { throw VKError("Привяжите аккаунт MAX: Настройки → Аккаунты MAX") }
+        return ["token": chosen.token, "group": chosen.group, "device_id": chosen.device, "user_agent": chosen.userAgent]
     }
 
     static func validGroup(_ v: String) -> Bool { v.range(of: #"^-?[0-9]{1,64}$"#, options: .regularExpression) != nil }
@@ -86,42 +104,67 @@ final class MAXAccountStore: ObservableObject {
 
 struct MAXAccountView: View {
     @ObservedObject private var account = MAXAccountStore.shared
-    @State private var signingIn = false
+    @State private var signingInSlot: Int?
     @AppStorage("max-risk-accepted") private var riskAccepted = false
-    @State private var showRisk = false
+    @State private var pendingSlot: Int?
 
     var body: some View {
         Form {
             Section {
-                if let binding = account.binding {
-                    LabeledContent("Группа", value: binding.group)
-                    Button("Привязать заново") { signingIn = true }
-                    Button("Отвязать", role: .destructive) { account.unlink() }
-                } else {
-                    Button("Войти в MAX") { if riskAccepted { signingIn = true } else { showRisk = true } }
+                ForEach(account.linkedSlots, id: \.self) { slot in
+                    if let binding = account.bindings[slot] {
+                        VStack(alignment: .leading) {
+                            Text("MAX \(slot): группа \(binding.group)")
+                            HStack {
+                                Button("Привязать заново") { signingInSlot = slot }.buttonStyle(.borderless)
+                                Spacer()
+                                Button("Отвязать", role: .destructive) { account.unlink(slot: slot) }.buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+                if let free = account.freeSlot {
+                    Button(account.linkedSlots.isEmpty ? "Войти в MAX" : "Добавить аккаунт MAX") {
+                        if riskAccepted { signingInSlot = free } else { pendingSlot = free }
+                    }
                 }
             } footer: {
-                Text("Войдите в web.max.ru и откройте группу, в которой туннель будет создавать звонок. Сохраняются только токен веб-клиента, номер группы и устройство сессии — в связке ключей этого iPhone.")
+                Text("До девяти аккаунтов. Войдите в web.max.ru и откройте группу, в которой туннель будет создавать звонок. Сохраняются только токен веб-клиента, номер группы и устройство сессии — в связке ключей этого iPhone. Профиль MRTT работает на первом аккаунте, если в его меню не выбран другой.")
             }
         }
-        .navigationTitle("Аккаунт MAX")
-        .alert("Риск блокировки аккаунта", isPresented: $showRisk) {
-            Button("Продолжить", role: .destructive) { riskAccepted = true; signingIn = true }
-            Button("Отмена", role: .cancel) {}
+        .navigationTitle("Аккаунты MAX")
+        .alert("Риск блокировки аккаунта", isPresented: Binding(get: { pendingSlot != nil }, set: { if !$0 { pendingSlot = nil } })) {
+            Button("Продолжить", role: .destructive) { riskAccepted = true; signingInSlot = pendingSlot; pendingSlot = nil }
+            Button("Отмена", role: .cancel) { pendingSlot = nil }
         } message: {
             Text("Транспорт MAX работает через ваш личный аккаунт MAX: туннель создаёт звонок в группе и держит его открытым неофициальными методами веб-клиента. Это нарушает правила сервиса и может привести к ограничению или блокировке аккаунта. Используйте отдельный, второстепенный аккаунт.")
         }
-        .sheet(isPresented: $signingIn) {
+        .sheet(isPresented: Binding(get: { signingInSlot != nil }, set: { if !$0 { signingInSlot = nil } })) {
             NavigationStack {
                 MAXLoginView { binding in
-                    account.save(binding)
-                    signingIn = false
+                    if let slot = signingInSlot { account.save(binding, slot: slot) }
+                    signingInSlot = nil
                 }
                 .navigationTitle("Привязка MAX")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { signingIn = false } } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { signingInSlot = nil } } }
             }
         }
+    }
+}
+
+/// The MAX account a profile runs on: a slot chosen in its menu, else the first bound one (AccountLab).
+enum MAXAccountChoice {
+    private static let key = "max-account-choice"
+
+    static func slot(for profile: StoredProfile) -> Int? {
+        UserDefaults.standard.dictionary(forKey: key)?[profile.link ?? profile.id.uuidString] as? Int
+    }
+
+    static func set(_ slot: Int?, for profile: StoredProfile) {
+        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        all[profile.link ?? profile.id.uuidString] = slot
+        UserDefaults.standard.set(all, forKey: key)
     }
 }
 

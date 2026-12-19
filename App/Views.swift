@@ -179,6 +179,16 @@ struct ProfilesView: View {
                                     }
                                 } label: { Label("Звонки VK", systemImage: "person.crop.circle") }
                             }
+                            if profile.json.contains("\"account\":\"max\""), MAXAccountStore.shared.linkedSlots.count > 1 {
+                                Menu {
+                                    Button("Первый привязанный") { MAXAccountChoice.set(nil, for: profile) }
+                                    ForEach(MAXAccountStore.shared.linkedSlots, id: \.self) { slot in
+                                        Button("MAX \(slot): группа \(MAXAccountStore.shared.bindings[slot]?.group ?? "")") {
+                                            MAXAccountChoice.set(slot, for: profile)
+                                        }
+                                    }
+                                } label: { Label("Аккаунт MAX", systemImage: "person.2.circle") }
+                            }
                         }
                     }
                     .onDelete { store.delete(at: $0, in: list) }
@@ -348,7 +358,7 @@ struct SettingsView: View {
                     NavigationLink {
                         MAXAccountView()
                     } label: {
-                        LabeledContent("Аккаунт MAX", value: MAXAccountStore.shared.binding == nil ? "не привязан" : "привязан")
+                        LabeledContent("Аккаунты MAX", value: MAXAccountStore.shared.linkedSlots.isEmpty ? "не привязаны" : "\(MAXAccountStore.shared.linkedSlots.count)")
                     }
                 }
                 Section {

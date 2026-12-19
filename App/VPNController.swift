@@ -86,7 +86,7 @@ final class VPNController: ObservableObject {
             if let data = profileJSON.data(using: .utf8),
                let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "max",
                var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
-                dict["max_account"] = try MAXAccountStore.shared.settingsValue()
+                dict["max_account"] = try MAXAccountStore.shared.settingsValue(slot: MAXAccountChoice.slot(for: profile))
                 settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
             }
             let config = RliosBuildConfigJSON(profileJSON, settingsJSON, &error)
