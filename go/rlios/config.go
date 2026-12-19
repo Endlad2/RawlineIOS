@@ -311,7 +311,15 @@ func ProbeTag(i int) string { return "probe-" + strconv.Itoa(i) }
 // Xray profiles behind their own bridges in one shared Xray config. Profiles that cannot run are
 // returned in skipped (index -> reason). Bridge ports are 0 until AssignProbePorts.
 func BuildProbeConfig(profiles []Profile, settings Settings) (RunConfig, map[int]string, error) {
+	return buildProbeConfig(profiles, settings, false)
+}
+
+// buildProbeConfig with native set also probes native-transport profiles: their carriers come back in
+// RunConfig.Carriers for the caller to start in its own process. A program carrier runs one launch at a
+// time, so one profile per transport kind is probed in a batch.
+func buildProbeConfig(profiles []Profile, settings Settings, native bool) (RunConfig, map[int]string, error) {
 	skipped := map[int]string{}
+	kinds := map[string]bool{}
 	var set proxySet
 	for i, p := range profiles {
 		// Each profile in a scratch set first, so a broken one leaves no half-added pieces.
@@ -321,8 +329,21 @@ func BuildProbeConfig(profiles []Profile, settings Settings) (RunConfig, map[int
 			continue
 		}
 		if len(one.carriers) > 0 {
-			skipped[i] = "native transports are measured while connected (stage 4b)"
-			continue
+			if !native {
+				skipped[i] = "native transports are measured by the app's own test"
+				continue
+			}
+			kind := one.carriers[0].Kind
+			if kinds[kind] || len(one.carriers) > 1 {
+				skipped[i] = "one " + kind + " profile per test: test it on its own"
+				continue
+			}
+			if err := bindAccount(&one.carriers[0], settings.VKAccount); err != nil {
+				skipped[i] = err.Error()
+				continue
+			}
+			kinds[kind] = true
+			set.carriers = append(set.carriers, one.carriers...)
 		}
 		set.outbounds = append(set.outbounds, one.outbounds...)
 		set.endpoints = append(set.endpoints, one.endpoints...)
@@ -346,7 +367,7 @@ func BuildProbeConfig(profiles []Profile, settings Settings) (RunConfig, map[int
 	if len(set.endpoints) > 0 {
 		core["endpoints"] = set.endpoints
 	}
-	run := RunConfig{Core: core}
+	run := RunConfig{Core: core, Carriers: set.carriers}
 	if x := set.xray("warn"); x != nil {
 		run.Xray = x
 		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)

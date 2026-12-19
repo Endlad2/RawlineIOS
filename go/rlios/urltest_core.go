@@ -3,6 +3,7 @@
 package rlios
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -32,7 +33,7 @@ func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callba
 	if settingsJSON != "" {
 		_ = json.Unmarshal([]byte(settingsJSON), &settings)
 	}
-	run, skipped, err := BuildProbeConfig(profiles, settings)
+	run, skipped, err := buildProbeConfig(profiles, settings, true)
 	for i, reason := range skipped {
 		callback.OnResult(int32(i), -1, reason)
 	}
@@ -66,13 +67,57 @@ func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callba
 			request.AddOutboundTag(ProbeTag(i))
 		}
 	}
-	return mobile.StartURLTest(nil, nil, request, &urlTestAdapter{callback})
+	stop, err := startProbeCarriers(run.Carriers)
+	if err != nil {
+		return err
+	}
+	if stop != nil && request.TimeoutMs < 15000 {
+		// A native transport needs its handshake (TURN, WebRTC, DNS session) before the first request.
+		request.TimeoutMs = 15000
+	}
+	if err := mobile.StartURLTest(nil, nil, request, &urlTestAdapter{callback: callback, stop: stop}); err != nil {
+		if stop != nil {
+			stop()
+		}
+		return err
+	}
+	return nil
+}
+
+// startProbeCarriers starts the native transports of a probe set in the app process (the app is not
+// bound by the extension's memory budget); the returned stop closes them.
+func startProbeCarriers(specs []CarrierSpec) (func(), error) {
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	var started []Carrier
+	stop := func() {
+		for _, c := range started {
+			_ = c.Close()
+		}
+	}
+	for _, spec := range specs {
+		c, err := newCarrier(spec.Kind)
+		if err != nil {
+			stop()
+			return nil, err
+		}
+		if err := c.Start(context.Background(), spec, func(string) {}); err != nil {
+			stop()
+			return nil, err
+		}
+		started = append(started, c)
+	}
+	return stop, nil
 }
 
 // StopURLTests cancels running tests (their OnDone still fires).
 func StopURLTests() { mobile.StopTests() }
 
-type urlTestAdapter struct{ callback URLTestCallback }
+type urlTestAdapter struct {
+	callback URLTestCallback
+	stop     func()
+}
 
 func (a *urlTestAdapter) OnResult(tag string, latencyMs int32, err string) {
 	index, convErr := strconv.Atoi(strings.TrimPrefix(tag, "probe-"))
@@ -87,7 +132,12 @@ func (a *urlTestAdapter) OnResult(tag string, latencyMs int32, err string) {
 
 func (a *urlTestAdapter) OnVPNStatus(string, bool, string, string) {}
 
-func (a *urlTestAdapter) OnDone() { a.callback.OnDone() }
+func (a *urlTestAdapter) OnDone() {
+	if a.stop != nil {
+		a.stop()
+	}
+	a.callback.OnDone()
+}
 
 // IPTestCallback receives the exit IP and its country for each profile index.
 type IPTestCallback interface {
@@ -108,7 +158,7 @@ func IPTest(profilesJSON, settingsJSON string, callback IPTestCallback) error {
 	if settingsJSON != "" {
 		_ = json.Unmarshal([]byte(settingsJSON), &settings)
 	}
-	run, skipped, err := BuildProbeConfig(profiles, settings)
+	run, skipped, err := buildProbeConfig(profiles, settings, true)
 	for i, reason := range skipped {
 		callback.OnResult(int32(i), "", "", reason)
 	}
@@ -136,10 +186,26 @@ func IPTest(profilesJSON, settingsJSON string, callback IPTestCallback) error {
 			request.AddOutboundTag(ProbeTag(i))
 		}
 	}
-	return mobile.StartIPTest(nil, request, &ipTestAdapter{callback})
+	stop, err := startProbeCarriers(run.Carriers)
+	if err != nil {
+		return err
+	}
+	if stop != nil {
+		request.TimeoutMs = 20000
+	}
+	if err := mobile.StartIPTest(nil, request, &ipTestAdapter{callback: callback, stop: stop}); err != nil {
+		if stop != nil {
+			stop()
+		}
+		return err
+	}
+	return nil
 }
 
-type ipTestAdapter struct{ callback IPTestCallback }
+type ipTestAdapter struct {
+	callback IPTestCallback
+	stop     func()
+}
 
 func (a *ipTestAdapter) OnResult(tag string, ip string, countryCode string, err string) {
 	if index, convErr := strconv.Atoi(strings.TrimPrefix(tag, "probe-")); convErr == nil {
@@ -147,4 +213,9 @@ func (a *ipTestAdapter) OnResult(tag string, ip string, countryCode string, err 
 	}
 }
 
-func (a *ipTestAdapter) OnDone() { a.callback.OnDone() }
+func (a *ipTestAdapter) OnDone() {
+	if a.stop != nil {
+		a.stop()
+	}
+	a.callback.OnDone()
+}

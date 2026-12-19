@@ -60,3 +60,16 @@ func TestOtherNativeLinks(t *testing.T) {
 		t.Fatalf("stormdns %v %+v", err, m)
 	}
 }
+
+func TestProbeNativeProfiles(t *testing.T) {
+	RegisterCarrier("sstp", func() Carrier { return fakeCarrier{} })
+	a, _ := ParseLink("sstp://u:p@vpn.example.com:443#A")
+	b, _ := ParseLink("sstp://u:p@vpn2.example.com:443#B")
+	run, skipped, err := buildProbeConfig([]Profile{a, b}, DefaultSettings(), true)
+	if err != nil || len(run.Carriers) != 1 || skipped[1] == "" || skipped[0] != "" {
+		t.Fatalf("%v %v %v", err, run.Carriers, skipped)
+	}
+	if _, skipped, _ := BuildProbeConfig([]Profile{a}, DefaultSettings()); skipped[0] == "" {
+		t.Fatal("the plain probe must skip native profiles")
+	}
+}
