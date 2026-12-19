@@ -77,3 +77,51 @@ func StopHashCheck() {
 		_ = hashCheck.stop.Close()
 	}
 }
+
+// CheckProfileHashes checks the VK hashes of a qWDTT, WDTT Plus or CSQTT profile (CSQTT with its own client).
+func CheckProfileHashes(profileJSON string, cb HashCheckCallback) {
+	client := csqttClient(profileJSON)
+	if client == "" {
+		CheckHashes(ProfileHashes(profileJSON), cb)
+		return
+	}
+	hashes := strings.Split(ProfileHashes(profileJSON), ",")
+	for _, h := range hashes {
+		if !csqttHashRe.MatchString(h) {
+			cb.OnDone("некорректный хеш VK")
+			return
+		}
+	}
+	go func() {
+		outR, outW := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- qwdtt.ValidateCSQTTHashes(client, hashes, outW)
+			_ = outW.Close()
+		}()
+		for i := range hashes {
+			cb.OnResult(int32(i), "checking", "Проверяется…", false)
+		}
+		finished := map[int]bool{}
+		scanner := bufio.NewScanner(outR)
+		scanner.Buffer(make([]byte, 64<<10), 1<<20)
+		for scanner.Scan() {
+			slots, status, message := csqttHashLine(scanner.Text(), hashes)
+			for _, i := range slots {
+				finished[i] = true
+				cb.OnResult(int32(i), status, message, true)
+			}
+		}
+		err := <-done
+		for i := range hashes {
+			if !finished[i] {
+				cb.OnResult(int32(i), "error", "Нет ответа проверки", true)
+			}
+		}
+		if err != nil && len(finished) == 0 {
+			cb.OnDone("проверка прервана")
+			return
+		}
+		cb.OnDone("")
+	}()
+}

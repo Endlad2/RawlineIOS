@@ -161,7 +161,7 @@ struct ProfilesView: View {
                                 .disabled(!profile.supported)
                             Button { testingServer = profile } label: { Label("Скорость и сервисы", systemImage: "speedometer") }
                                 .disabled(!profile.supported)
-                            if ["qwdtt", "wdttplus"].contains(profile.type), !RliosProfileHashes(profile.json).isEmpty {
+                            if ["qwdtt", "wdttplus", "csqtt"].contains(profile.type), !RliosProfileHashes(profile.json).isEmpty {
                                 Button { checkingHashes = profile } label: { Label("Проверить хеши", systemImage: "checkmark.shield") }
                             }
                             if let link = profile.link {

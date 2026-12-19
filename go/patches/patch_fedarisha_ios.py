@@ -8,7 +8,9 @@ fork's proxy/fedarisha package (client and server, MPL-2.0 like Xray) and its JS
 and "fedarisha" joins the outbound loaders. Prints the path of a go.mod holding just the modules the
 package adds (AWS S3 SDK, yamux), for merge_gomod.py.
 """
+import os
 import re
+import stat
 import shutil
 import sys
 from pathlib import Path
@@ -16,6 +18,11 @@ from pathlib import Path
 fork, core = Path(sys.argv[1]), Path(sys.argv[2])
 xray = core / ".rawline" / "xray-core"
 assert (xray / "infra" / "conf" / "xray.go").is_file(), "no .rawline/xray-core in RawlineCore"
+
+# .rawline/xray-core is a copy of the module cache's read-only tree: make what the graft touches writable.
+for path in [xray / "proxy", xray / "infra" / "conf", xray / "infra" / "conf" / "xray.go", xray / "go.mod"]:
+    if path.exists():
+        os.chmod(path, os.stat(path).st_mode | stat.S_IWUSR)
 
 dst = xray / "proxy" / "fedarisha"
 shutil.rmtree(dst, ignore_errors=True)

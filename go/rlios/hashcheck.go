@@ -3,6 +3,7 @@ package rlios
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -70,7 +71,7 @@ func validHashes(list []string) error {
 // ProfileHashes is the VK hashes of a qWDTT or WDTT Plus profile, comma-separated ("" when it has none).
 func ProfileHashes(profileJSON string) string {
 	var p Profile
-	if err := json.Unmarshal([]byte(profileJSON), &p); err != nil || (p.Type != "qwdtt" && p.Type != "wdttplus") {
+	if err := json.Unmarshal([]byte(profileJSON), &p); err != nil || (p.Type != "qwdtt" && p.Type != "wdttplus" && p.Type != "csqtt") {
 		return ""
 	}
 	var out []string
@@ -85,4 +86,46 @@ func ProfileHashes(profileJSON string) string {
 		out = v
 	}
 	return strings.Join(out, ",")
+}
+
+// csqttClient is the CSQTT client a profile's protocol_variant runs (the bridge's choice).
+func csqttClient(profileJSON string) string {
+	var p Profile
+	if json.Unmarshal([]byte(profileJSON), &p) != nil || p.Type != "csqtt" {
+		return ""
+	}
+	switch p.Carrier["protocol_variant"] {
+	case "compat":
+		return "csqtt-compat"
+	case "csqttr":
+		return "csqttr-transport"
+	}
+	return "csqtt-transport"
+}
+
+var csqttHashRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,512}$`)
+
+// csqttHashLine reads one HASH_CHECK:{"hash","status"} line of CSQTT's --validate-vk-hashes: the slots of
+// that hash and its verdict (never VK's message).
+func csqttHashLine(line string, hashes []string) (slots []int, status, message string) {
+	_, payload, ok := strings.Cut(line, "HASH_CHECK:")
+	if !ok {
+		return nil, "", ""
+	}
+	var r struct{ Hash, Status string }
+	if json.Unmarshal([]byte(strings.TrimSpace(payload)), &r) != nil {
+		return nil, "", ""
+	}
+	for i, h := range hashes {
+		if h == r.Hash {
+			slots = append(slots, i)
+		}
+	}
+	switch r.Status {
+	case "valid":
+		return slots, "ok", "Звонок доступен"
+	case "invalid":
+		return slots, "dead", "Звонок закрыт или хеш недействителен"
+	}
+	return slots, "error", "Не удалось проверить"
 }

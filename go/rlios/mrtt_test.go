@@ -131,3 +131,17 @@ func TestHashCheckLines(t *testing.T) {
 		t.Fatal("hashes")
 	}
 }
+
+func TestCSQTTHashLines(t *testing.T) {
+	hashes := []string{"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"}
+	slots, status, msg := csqttHashLine(`log HASH_CHECK:{"hash":"bbbbbbbbbbbbbbbb","status":"valid","message":"https://vk.com/call/x"}`, hashes)
+	if len(slots) != 1 || slots[0] != 1 || status != "ok" || strings.Contains(msg, "vk.com") {
+		t.Fatal(slots, status, msg)
+	}
+	if c := csqttClient(`{"type":"csqtt","carrier":{"protocol_variant":"compat"}}`); c != "csqtt-compat" {
+		t.Fatal(c)
+	}
+	if ProfileHashes(`{"type":"csqtt","carrier":{"hashes":["aaaaaaaaaaaaaaaa"]}}`) != "aaaaaaaaaaaaaaaa" {
+		t.Fatal("csqtt hashes")
+	}
+}

@@ -49,6 +49,20 @@ def csqtt(client: Path, symbol: str, framework: str):
         body = body[:-2] + "    0\n}\n"
     s = s[:start] + body + s[end:]
     s = s.replace("logging::shutdown(", "logging::rlios_flush(")
+    # The host process's argv is the extension's or the app's, never the client's: the arguments come from
+    # CSQTT_RLIOS_ARGS (one per line) when it is set, e.g. --validate-vk-hashes for the app's hash check.
+    assert s.count("std::env::args()") >= 1, "csqtt arguments source changed"
+    s = s.replace("std::env::args()", "rlios_args()")
+    s += """
+
+fn rlios_args() -> std::vec::IntoIter<String> {
+    let mut args: Vec<String> = vec!["csqtt-client".to_owned()];
+    if let Ok(extra) = std::env::var("CSQTT_RLIOS_ARGS") {
+        args.extend(extra.split('\\n').filter(|arg| !arg.is_empty()).map(str::to_owned));
+    }
+    args.into_iter()
+}
+"""
     # mobile_config (prepare_csqtt*.py) exits on a bad private file: a panic, caught at the entry point.
     s = re.sub(r'eprintln!\("([^"]+)"\); std::process::exit\(2\)', r'panic!("\1")', s)
     leftover = [line for line in s.splitlines() if "process::exit(" in line and not line.strip().startswith("//")]

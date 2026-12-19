@@ -260,6 +260,26 @@ func (c *csqttCommand) Wait() error {
 	}
 	return nil
 }
+
+// ValidateCSQTTHashes runs a CSQTT client's own check (--validate-vk-hashes: an anonymous VK token for each
+// call, as RawlineMobile's CarrierHashCheck.runCsqtt) in this process; its HASH_CHECK: lines go to out.
+// client is csqtt-transport, csqtt-compat or csqttr-transport.
+func ValidateCSQTTHashes(client string, hashes []string, out io.Writer) error {
+	c := newCSQTTCommand("", client)
+	c.Env = []string{"CSQTT_RLIOS_ARGS=" + strings.Join([]string{"--validate-vk-hashes", "--vk", strings.Join(hashes, ","),
+		"--fingerprint", "firefox", "--client-ids", "8202606,6287487"}, "\n")}
+	c.Stdout, c.Dir = out, os.TempDir()
+	if _, err := c.StdinPipe(); err != nil {
+		return err
+	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	// The original allows 75 s for the whole list.
+	timer := time.AfterFunc(75*time.Second, func() { _ = c.Process.Kill() })
+	defer timer.Stop()
+	return c.Wait()
+}
 '''
 
 carrierpatch.copy_tree(src, dst, "qwdtt", {"wg-turn-client": "RawlineCore/carriers/qwdtt"}, keep, edit)

@@ -55,7 +55,7 @@ final class HashCheckModel: ObservableObject {
         running = true
         let callback = HashCallback(model: self)
         self.callback = callback
-        RliosCheckHashes(hashes, callback)
+        RliosCheckProfileHashes(profile.json, callback)
     }
 
     fileprivate func update(_ index: Int, _ status: String, _ message: String, _ finished: Bool) {
