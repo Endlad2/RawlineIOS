@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -93,6 +94,12 @@ func NewTunnel(host TunnelHost, basePath, workingPath, tempPath string, debugLog
 		return nil, err
 	}
 	mobile.SetLogSink(logSink{host})
+	// The native transports keep small files relative to the current directory (vk_profile.json and
+	// the captcha fingerprint, MRTT's DNS binding files); an extension starts in a directory it cannot
+	// write, so their saves failed silently and every start began from nothing.
+	if err := os.Chdir(workingPath); err != nil {
+		host.WriteLog(2, "working directory: "+err.Error())
+	}
 	return &Tunnel{host: host}, nil
 }
 
@@ -209,11 +216,20 @@ func (t *Tunnel) watch(stop chan struct{}) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	next := map[*runningCarrier]time.Time{}
+	lastTick := time.Now()
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
+		}
+		// A tick long after the last one: the process was frozen without a wake() (iOS suspends an
+		// extension it is not giving time to). Judge the transports from now, not across the freeze.
+		frozen := time.Since(lastTick) > 15*time.Second
+		lastTick = time.Now()
+		if frozen {
+			t.resumeCarriers()
+			continue
 		}
 		t.ifaceAccess.Lock()
 		captchaWaiting := t.captcha != ""
@@ -401,9 +417,21 @@ func (t *Tunnel) Sleep() {
 
 func (t *Tunnel) Wake() {
 	t.access.Lock()
-	defer t.access.Unlock()
 	if t.instance != nil {
 		t.instance.Wake()
+	}
+	t.access.Unlock()
+	t.resumeCarriers()
+}
+
+// resumeCarriers gives every native transport a fresh start for its health thresholds after a freeze.
+func (t *Tunnel) resumeCarriers() {
+	t.access.Lock()
+	defer t.access.Unlock()
+	for _, r := range t.carriers {
+		if r.health != nil {
+			r.health.resumed()
+		}
 	}
 }
 

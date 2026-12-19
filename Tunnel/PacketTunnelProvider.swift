@@ -9,6 +9,8 @@ import UserNotifications
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var tunnel: RliosTunnel?
     private var pathMonitor: NWPathMonitor?
+    /// The last network the core was told of (see startPathMonitor); touched only on the path queue.
+    private var lastPathIdentity: String?
     private let log = TunnelLog()
     private var captchaTimer: DispatchSourceTimer?
     private var notifiedCaptcha = ""
@@ -47,10 +49,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         captchaTimer = nil
         pathMonitor?.cancel()
         pathMonitor = nil
-        try? tunnel?.stop()
-        tunnel = nil
-        log.write("stopped (\(reason.rawValue))")
-        completionHandler()
+        let tunnel = self.tunnel
+        self.tunnel = nil
+        // A transport that hangs while closing must not hold the stop: iOS would wait out its own
+        // timeouts (~25 s) before the user sees Disconnected (vk-turn-proxy-ios does the same).
+        let lock = NSLock()
+        var done = false
+        let finish: (String) -> Void = { [log] how in
+            lock.lock()
+            let first = !done
+            done = true
+            lock.unlock()
+            guard first else { return }
+            log.write("stopped (\(reason.rawValue), \(how))")
+            completionHandler()
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3) { finish("safety timeout") }
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? tunnel?.stop()
+            finish("closed")
+        }
     }
 
     override func sleep(completionHandler: @escaping () -> Void) {
@@ -125,8 +143,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self, let tunnel = self.tunnel else { return }
-            guard path.status == .satisfied,
-                  let iface = path.availableInterfaces.first(where: { $0.type != .other && $0.type != .loopback }) else { return }
+            // NWPathMonitor fires for flag flips too (DNS, IPv6, expensive) and repeats itself on one
+            // transition; each call resets every connection in the core. Only a real change counts: the
+            // interface or its gateway, or the network coming back after a loss (vk-turn-proxy-ios's
+            // essential-identity gate). Our own utun shows up as "other" and is never a change.
+            guard path.status == .satisfied else {
+                self.lastPathIdentity = "unsatisfied"
+                return
+            }
+            guard let iface = path.availableInterfaces.first(where: { $0.type != .other && $0.type != .loopback }) else { return }
+            let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
+            let identity = "\(iface.name)#\(iface.index) gw=\(gateways)"
+            guard identity != self.lastPathIdentity else { return }
+            let first = self.lastPathIdentity == nil
+            self.lastPathIdentity = identity
+            self.log.write(first ? "network: \(identity)" : "network changed: \(identity)")
             tunnel.updateDefaultInterface(iface.name, index: Int32(iface.index),
                                           expensive: path.isExpensive, constrained: path.isConstrained)
         }

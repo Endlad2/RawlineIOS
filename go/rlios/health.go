@@ -187,6 +187,21 @@ func (h *transportHealth) needsRestart(captchaWaiting bool) bool {
 	return now.Sub(h.zeroSince) >= 90*time.Second && h.workers != nil && *h.workers == 0
 }
 
+// resumed forgets the time the extension spent frozen (iOS sleep, or a suspended process): the
+// silence was the freeze, not a dead connection. TURN allocations and DTLS sessions outlive short
+// freezes, so restarting the transport for them only costs a fresh VK login and maybe a captcha
+// (vk-turn-proxy-ios ignores sleep() for the same reason). A connection that really died shows
+// itself again within the usual thresholds, counted from now.
+func (h *transportHealth) resumed() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock()
+	h.zeroSince = now
+	if h.statsSeen {
+		h.lastStats = now
+	}
+}
+
 // status is what the app shows: the stage and the workers the client last reported (-1 before a report).
 func (h *transportHealth) status() (string, int) {
 	h.mu.Lock()

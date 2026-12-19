@@ -47,3 +47,28 @@ func TestTransportHealth(t *testing.T) {
 		t.Fatal("a stopped transport is not restarted")
 	}
 }
+
+// A freeze longer than the silence threshold must not count as a dead transport.
+func TestTransportHealthResumed(t *testing.T) {
+	now := time.Unix(1000, 0)
+	h := newTransportHealth("qwdtt", func() time.Time { return now })
+	h.accept("stats active=9")
+	now = now.Add(130 * time.Second)
+	h.accept("stats active=9")
+	now = now.Add(10 * time.Minute) // frozen: no stats lines
+	h.resumed()
+	if h.needsRestart(false) {
+		t.Fatal("restart right after a freeze")
+	}
+	now = now.Add(91 * time.Second)
+	if !h.needsRestart(false) {
+		t.Fatal("a transport silent 91 s after the wake was not restarted")
+	}
+	z := newTransportHealth("qwdtt", func() time.Time { return now })
+	z.accept("stats active=0")
+	now = now.Add(5 * time.Minute)
+	z.resumed()
+	if z.needsRestart(false) {
+		t.Fatal("zero-worker clock kept running across the freeze")
+	}
+}
