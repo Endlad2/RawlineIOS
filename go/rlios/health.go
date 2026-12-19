@@ -22,7 +22,8 @@ type transportHealth struct {
 	everActive, statsSeen                                         bool
 	peak, wrapTimeouts                                            int
 	workers                                                       *int
-	transientFailure, credentialsFailed, exited                   bool
+	transientFailure, credentialsFailed, exited, callGone         bool
+	fatal                                                         string
 	stage                                                         string
 }
 
@@ -100,6 +101,12 @@ func (h *transportHealth) accept(line string) string {
 	}
 	if strings.HasPrefix(line, "transport stopped:") {
 		h.exited = true
+	}
+	if unavailableCall(line) {
+		h.callGone = true
+	}
+	if h.fatal == "" {
+		h.fatal = startupFailure(line)
 	}
 	flood := containsFold(line, "Flood control") || healthFlood.MatchString(line)
 	if flood || healthCaptchaFailure.MatchString(line) || containsFold(line, "timeout") || containsFold(line, "timed out") ||
@@ -188,4 +195,18 @@ func (h *transportHealth) status() (string, int) {
 		return h.stage, -1
 	}
 	return h.stage, *h.workers
+}
+
+// failure is the server's refusal the transport reported, after which retrying does not help.
+func (h *transportHealth) failure() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fatal
+}
+
+// unavailableCallSeen: the VK call behind the current hash is gone (qWDTT rotates its hashes on restart).
+func (h *transportHealth) unavailableCallSeen() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.callGone
 }

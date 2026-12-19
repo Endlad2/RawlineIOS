@@ -219,7 +219,9 @@ final class ProfileStore: ObservableObject {
     /// Pings every server in the app process (the tunnel's memory stays untouched).
     func testAll() {
         guard !testing, !db.profiles.isEmpty else { return }
-        let list = db.profiles
+        // A server whose session the running tunnel holds is not tested: the test would take it over
+        // (RawlineMobile's CarrierPool shares it instead; the app and the extension are separate processes).
+        let list = db.profiles.filter { !Self.heldByTunnel($0) }
         latency = [:]
         testing = true
         let callback = URLTestCallback(
@@ -244,6 +246,10 @@ final class ProfileStore: ObservableObject {
     /// Exit IP and country of one server, measured in the app process.
     func ipTest(_ profile: StoredProfile) {
         guard ipCallbacks[profile.id] == nil else { return }
+        if Self.heldByTunnel(profile) {
+            exitInfo[profile.id] = "✕ сессия этого сервера занята туннелем"
+            return
+        }
         exitInfo[profile.id] = "…"
         let id = profile.id
         let callback = IPTestCallback(
@@ -265,6 +271,11 @@ final class ProfileStore: ObservableObject {
             ipCallbacks[id] = nil
             exitInfo[id] = error.map { "✕ \($0.localizedDescription)" }
         }
+    }
+
+    static func heldByTunnel(_ profile: StoredProfile) -> Bool {
+        guard let running = VPNController.tunnelProfileJSON else { return false }
+        return RliosSharesRemoteSession(running, profile.json)
     }
 
     private static func flag(_ country: String) -> String {

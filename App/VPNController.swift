@@ -8,6 +8,8 @@ import WidgetKit
 final class VPNController: ObservableObject {
     @Published private(set) var status: NEVPNStatus = .invalid
     @Published var lastError: String?
+    /// The profile the tunnel runs while it is up: tests in the app leave its remote session alone.
+    @MainActor static var tunnelProfileJSON: String?
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
 
@@ -54,6 +56,7 @@ final class VPNController: ObservableObject {
 
     /// Builds and checks the config in the app (where memory is not tight), then starts the extension.
     func connect(profile: StoredProfile, settings: VPNSettings) async {
+        Self.tunnelProfileJSON = profile.json
         lastError = nil
         do {
             var error: NSError?
@@ -163,6 +166,7 @@ final class VPNController: ObservableObject {
     }
 
     func disconnect() {
+        Self.tunnelProfileJSON = nil
         manager?.connection.stopVPNTunnel()
     }
 

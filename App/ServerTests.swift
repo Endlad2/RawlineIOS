@@ -81,6 +81,10 @@ final class ServerTestsModel: ObservableObject {
     var busy: Bool { speedRunning || serviceRunning }
 
     func speed(_ profile: StoredProfile, settings: String) {
+        if ProfileStore.heldByTunnel(profile) {
+            speedResult = Speed(error: "Сессия этого сервера занята туннелем: отключите VPN для теста")
+            return
+        }
         speedRunning = true
         speedResult = Speed()
         let callback = SpeedCallback(
@@ -110,6 +114,10 @@ final class ServerTestsModel: ObservableObject {
     }
 
     func services(_ profile: StoredProfile, settings: String) {
+        if ProfileStore.heldByTunnel(profile) {
+            serviceError = "Сессия этого сервера занята туннелем: отключите VPN для теста"
+            return
+        }
         serviceRunning = true
         checks = []
         ipInfo = []

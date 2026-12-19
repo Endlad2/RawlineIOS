@@ -227,6 +227,12 @@ func (t *Tunnel) watch(stop chan struct{}) {
 			if r.failure != "" || r.health == nil {
 				continue
 			}
+			if reason := r.health.failure(); reason != "" {
+				r.failure = reason
+				_ = r.carrier.Close()
+				t.host.WriteLog(3, r.spec.Kind+": "+reason)
+				continue
+			}
 			if r.health.wrongPassword(captchaWaiting) {
 				r.failure = "неверный пароль сервера"
 				_ = r.carrier.Close()
@@ -239,6 +245,10 @@ func (t *Tunnel) watch(stop chan struct{}) {
 			t.host.WriteLog(2, r.spec.Kind+": connection lost, restarting the transport")
 			_ = r.carrier.Close()
 			r.restarts++
+			if r.spec.Kind == "qwdtt" && r.health.unavailableCallSeen() {
+				// The call behind the first hash is gone: start from the next one (NativeSessionPolicy.rotatedHashes).
+				rotateHashes(r.spec.Config, 1)
+			}
 			if err := t.launchCarrier(r); err != nil {
 				t.host.WriteLog(3, r.spec.Kind+": restart failed: "+err.Error())
 			}
