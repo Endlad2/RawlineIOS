@@ -390,13 +390,25 @@ func (t *Tunnel) SubmitCaptcha(result string) error {
 	return err
 }
 
+// freeLoopbackPort is a loopback port free for TCP and for UDP both: the bridges (Xray's socks inbound,
+// the transports' SOCKS) carry UDP on the same port.
 func freeLoopbackPort() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
+	var last error
+	for try := 0; try < 16; try++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		u, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+		_ = l.Close()
+		if err == nil {
+			_ = u.Close()
+			return port, nil
+		}
+		last = err
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port, nil
+	return 0, last
 }
 
 // CheckRunConfig validates both configs of a RunConfig without starting them (the app calls it

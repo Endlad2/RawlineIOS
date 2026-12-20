@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"RawlineCore/carriers/freeturn"
 	"RawlineCore/carriers/mrtt"
@@ -74,10 +75,33 @@ func freeturnTeams(ctx context.Context, cfg map[string]any) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("VK Teams не выдал TURN для FreeTurn: %w", err)
 	}
+	return setTurnAccountEnv(address, key), nil
+}
+
+// turnEnv guards RAWLINE_TURN_ACCOUNT_URL/KEY, the process-wide variables through which FreeTurn and WDTT Plus
+// (separate processes on Android, packages of one process here) find the TURN helper of their run.
+var turnEnv sync.Mutex
+
+// setTurnAccountEnv names a run's TURN helper; the stop it returns clears the variables only while they are
+// still this run's, so a run stopping late does not take them from the run that started after it.
+func setTurnAccountEnv(address, key string) func() {
+	turnEnv.Lock()
 	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_URL", address)
 	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_KEY", key)
+	turnEnv.Unlock()
 	return func() {
-		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
-		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
-	}, nil
+		turnEnv.Lock()
+		defer turnEnv.Unlock()
+		if os.Getenv("RAWLINE_TURN_ACCOUNT_URL") == address && os.Getenv("RAWLINE_TURN_ACCOUNT_KEY") == key {
+			_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
+			_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
+		}
+	}
+}
+
+func clearTurnAccountEnv() {
+	turnEnv.Lock()
+	_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
+	_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
+	turnEnv.Unlock()
 }

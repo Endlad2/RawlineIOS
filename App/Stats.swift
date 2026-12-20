@@ -108,14 +108,19 @@ final class StatsModel: ObservableObject {
         }
     }
 
+    private static let isoFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlain = ISO8601DateFormatter()
+
     private func loadConnections(secret: String) async {
         guard let (data, _) = try? await URLSession.shared.data(for: CoreAPI.request("/connections", secret: secret)),
               let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         totalUp = (doc["uploadTotal"] as? NSNumber)?.int64Value ?? 0
         totalDown = (doc["downloadTotal"] as? NSNumber)?.int64Value ?? 0
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let plainISO = ISO8601DateFormatter()
+        let iso = Self.isoFraction, plainISO = Self.isoPlain
         connections = (doc["connections"] as? [[String: Any]] ?? []).map { c in
             let meta = c["metadata"] as? [String: Any] ?? [:]
             let host = [meta["host"], meta["destinationIP"]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? "?"

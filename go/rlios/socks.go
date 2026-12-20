@@ -95,18 +95,78 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 		<-run.Done()
 		_ = relay.Close()
 	}()
+	// One entry per target. Dialing goes on in the background (a name to resolve must not hold the other
+	// targets); datagrams that come meanwhile wait in pending, a few at most. A target idle for
+	// socksUDPIdle is dropped, so a long association does not run out of its socksUDPTargets.
+	type udpTarget struct {
+		conn    net.Conn
+		pending [][]byte
+		last    time.Time
+	}
 	var (
 		mu      sync.Mutex
 		client  *net.UDPAddr
-		targets = map[string]net.Conn{}
+		targets = map[string]*udpTarget{}
 	)
 	defer func() {
 		mu.Lock()
-		for _, c := range targets {
-			_ = c.Close()
+		for _, t := range targets {
+			if t.conn != nil {
+				_ = t.conn.Close()
+			}
 		}
+		targets = map[string]*udpTarget{}
 		mu.Unlock()
 	}()
+	forward := func(target string, header []byte, t *udpTarget) {
+		dialCtx, stop := context.WithTimeout(run, 20*time.Second)
+		remote, err := dial(dialCtx, "udp", target)
+		stop()
+		mu.Lock()
+		if err != nil || run.Err() != nil || targets[target] != t {
+			if targets[target] == t {
+				delete(targets, target)
+			}
+			mu.Unlock()
+			if remote != nil {
+				_ = remote.Close()
+			}
+			return
+		}
+		t.conn = remote
+		pending := t.pending
+		t.pending = nil
+		mu.Unlock()
+		for _, p := range pending {
+			_, _ = remote.Write(p)
+		}
+		in := make([]byte, 65535)
+		out := make([]byte, 0, 65535+len(header))
+		for {
+			_ = remote.SetReadDeadline(time.Now().Add(socksUDPIdle))
+			m, err := remote.Read(in)
+			if err != nil {
+				mu.Lock()
+				idle := time.Since(t.last) >= socksUDPIdle
+				if ne, ok := err.(net.Error); ok && ne.Timeout() && !idle {
+					mu.Unlock()
+					continue
+				}
+				if targets[target] == t {
+					delete(targets, target)
+				}
+				mu.Unlock()
+				_ = remote.Close()
+				return
+			}
+			mu.Lock()
+			to := client
+			t.last = time.Now()
+			mu.Unlock()
+			out = append(append(out[:0], header...), in[:m]...)
+			_, _ = relay.WriteToUDP(out, to)
+		}
+	}
 	buf := make([]byte, 65535)
 	for {
 		n, from, err := relay.ReadFromUDP(buf)
@@ -122,40 +182,30 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 		}
 		mu.Lock()
 		client = from
-		remote := targets[target]
-		mu.Unlock()
-		if remote == nil {
+		t := targets[target]
+		if t == nil {
 			if len(targets) >= socksUDPTargets {
+				mu.Unlock()
 				continue
 			}
-			dialCtx, stop := context.WithTimeout(run, 20*time.Second)
-			remote, err = dial(dialCtx, "udp", target)
-			stop()
-			if err != nil {
-				continue
-			}
-			mu.Lock()
-			targets[target] = remote
-			mu.Unlock()
-			go func(remote net.Conn, header []byte) {
-				in := make([]byte, 65535)
-				out := make([]byte, 0, 65535+len(header))
-				for {
-					m, err := remote.Read(in)
-					if err != nil {
-						return
-					}
-					mu.Lock()
-					to := client
-					mu.Unlock()
-					out = append(append(out[:0], header...), in[:m]...)
-					_, _ = relay.WriteToUDP(out, to)
-				}
-			}(remote, header)
+			t = &udpTarget{}
+			targets[target] = t
+			// header is a copy (socksUDPHeader); the payload lives in buf, which the next read reuses.
+			go forward(target, header, t)
 		}
-		_, _ = remote.Write(payload)
+		t.last = time.Now()
+		conn := t.conn
+		if conn == nil && len(t.pending) < 8 {
+			t.pending = append(t.pending, append([]byte(nil), payload...))
+		}
+		mu.Unlock()
+		if conn != nil {
+			_, _ = conn.Write(payload)
+		}
 	}
 }
+
+const socksUDPIdle = 2 * time.Minute
 
 const socksUDPTargets = 256
 

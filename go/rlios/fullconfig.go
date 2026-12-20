@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 )
 
 // A sing-box full config (RawlineMobile's Custom "fullconfig"): the whole core config of a profile, run as
@@ -53,16 +54,15 @@ func fullConfigRun(p Profile, settings Settings) (RunConfig, error) {
 					continue
 				}
 				delete(in, "interface_name")
+				adaptTun(in)
 				haveTun = true
 				inbounds = append(inbounds, in)
 			}
 		}
 	}
 	if !haveTun {
-		address := []string{"172.19.0.1/30"}
-		if settings.IPv6 {
-			address = append(address, "fdfe:dcba:9876::1/126")
-		}
+		// IPv6 is claimed either way, or iOS would send it past the tunnel (see BuildConfig).
+		address := []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"}
 		tun := map[string]any{"type": "tun", "tag": "tun-in", "address": address, "auto_route": true}
 		if settings.MTU > 0 {
 			tun["mtu"] = settings.MTU
@@ -83,6 +83,11 @@ func fullConfigRun(p Profile, settings Settings) (RunConfig, error) {
 		route = map[string]any{}
 	}
 	route["auto_detect_interface"] = true
+	if !settings.IPv6 {
+		// IPv6 off: the tunnel takes IPv6 and refuses it, as the app's own config does.
+		rules, _ := route["rules"].([]any)
+		route["rules"] = append([]any{map[string]any{"ip_version": 6, "action": "reject"}}, rules...)
+	}
 	if _, ok := route["default_domain_resolver"]; !ok {
 		// Outbound hostnames (the proxy's own server) resolve directly: a server that goes through a
 		// proxy or a fake-ip one would loop. The config's own direct server, else the system resolver.
@@ -140,3 +145,50 @@ func fullConfigRun(p Profile, settings Settings) (RunConfig, error) {
 	return RunConfig{Core: core}, nil
 }
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// adaptTun fits a config's own TUN inbound to the extension: the core is built without gVisor (sing-tun's
+// system stack), routes come from auto_route through NetworkExtension, the utun MTU stays within what an
+// extension carries well, and IPv6 is claimed so iOS does not send it past the tunnel.
+func adaptTun(in map[string]any) {
+	if str(in["type"]) != "tun" {
+		return
+	}
+	if stack := str(in["stack"]); stack == "gvisor" || stack == "mixed" {
+		delete(in, "stack")
+	}
+	in["auto_route"] = true
+	if mtu, ok := in["mtu"].(float64); ok && (mtu > 4064 || mtu < 1280) {
+		delete(in, "mtu")
+	}
+	var address []any
+	switch a := in["address"].(type) {
+	case []any:
+		address = a
+	case string:
+		address = []any{a}
+	}
+	for _, key := range []string{"inet4_address", "inet6_address"} {
+		switch a := in[key].(type) {
+		case []any:
+			address = append(address, a...)
+		case string:
+			address = append(address, a)
+		}
+		delete(in, key)
+	}
+	have4, have6 := false, false
+	for _, a := range address {
+		if strings.Contains(str(a), ":") {
+			have6 = true
+		} else if str(a) != "" {
+			have4 = true
+		}
+	}
+	if !have4 {
+		address = append(address, "172.19.0.1/30")
+	}
+	if !have6 {
+		address = append(address, "fdfe:dcba:9876::1/126")
+	}
+	in["address"] = address
+}

@@ -183,10 +183,21 @@ struct VPNSettings: Codable, Equatable {
         lanPass = try c.decodeIfPresent(String.self, forKey: .lanPass) ?? ""
     }
 
+    /// As ProfileDatabase.unreadable: the settings file exists but could not be read (before the first unlock).
+    private(set) static var unreadable = false
+
     static func load() -> VPNSettings {
-        guard let data = try? Data(contentsOf: AppGroup.settingsFile),
-              let s = try? JSONDecoder().decode(VPNSettings.self, from: data) else { return VPNSettings() }
-        return s
+        let file = AppGroup.settingsFile
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            unreadable = false
+            return VPNSettings()
+        }
+        guard let data = try? Data(contentsOf: file) else {
+            unreadable = true
+            return VPNSettings()
+        }
+        unreadable = false
+        return (try? JSONDecoder().decode(VPNSettings.self, from: data)) ?? VPNSettings()
     }
 
     func save() throws {

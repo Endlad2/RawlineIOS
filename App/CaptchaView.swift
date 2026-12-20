@@ -70,7 +70,9 @@ private struct CaptchaWebView: UIViewRepresentable {
     (() => {
       if (window.__rawlineCaptchaHook) return; window.__rawlineCaptchaHook = true;
       const receive = (text) => { try { const r = JSON.parse(text); const t = r.response?.success_token;
-        if (typeof t === 'string') window.__rawlineCaptchaToken = t; } catch (e) {} };
+        if (typeof t === 'string') { window.__rawlineCaptchaToken = t;
+          // From any frame (VK may put the captcha in a cross-origin iframe the main frame cannot read).
+          try { window.webkit.messageHandlers.rawlineCaptcha.postMessage({ token: t, profile: window.__rawlineCaptchaProfile || null }); } catch (e) {} } } catch (e) {} };
       const profile = window.__rawlineCaptchaProfile = { ua: navigator.userAgent || '' };
       const keep = (url, body) => { try {
         if (!String(url).includes('captchaNotRobot.')) return;
@@ -127,6 +129,9 @@ private struct CaptchaWebView: UIViewRepresentable {
         config.websiteDataStore = store
         config.userContentController.addUserScript(
             WKUserScript(source: Self.intercept, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        if watchToken {
+            config.userContentController.add(WeakMessageHandler(context.coordinator), name: "rawlineCaptcha")
+        }
         let web = WKWebView(frame: .zero, configuration: config)
         if watchToken {
             context.coordinator.watch(web)
@@ -139,6 +144,17 @@ private struct CaptchaWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.timer?.invalidate()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "rawlineCaptcha")
+    }
+
+    /// The handler the page's frames post the token to, without the content controller keeping the coordinator.
+    final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+        weak var coordinator: Coordinator?
+        init(_ coordinator: Coordinator) { self.coordinator = coordinator }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], let token = body["token"] as? String else { return }
+            coordinator?.deliver(token, profile: body["profile"] as? [String: Any])
+        }
     }
 
     final class Coordinator {
@@ -170,19 +186,24 @@ private struct CaptchaWebView: UIViewRepresentable {
             }
         }
 
+        /// The token, once: from a frame's message or from the main frame's poll below.
+        func deliver(_ token: String, profile: [String: Any]?) {
+            guard !done, !token.isEmpty, !token.contains("|"), !token.contains("\n") else { return }
+            done = true
+            timer?.invalidate()
+            CapturedCaptchaProfile.save(profile)
+            finish(token)
+        }
+
         func watch(_ web: WKWebView) {
             started = Date()
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self, weak web] _ in
                 guard let self, let web, !self.done else { return }
                 self.aim(web)
                 web.evaluateJavaScript("window.__rawlineCaptchaToken || null") { value, _ in
-                    guard let token = value as? String, !token.isEmpty, !token.contains("|"),
-                          !token.contains("\n"), !self.done else { return }
-                    self.done = true
-                    self.timer?.invalidate()
+                    guard let token = value as? String, !token.isEmpty, !self.done else { return }
                     web.evaluateJavaScript("window.__rawlineCaptchaProfile || null") { profile, _ in
-                        CapturedCaptchaProfile.save(profile as? [String: Any])
-                        self.finish(token)
+                        self.deliver(token, profile: profile as? [String: Any])
                     }
                 }
             }

@@ -49,12 +49,14 @@ type DeployListener interface {
 }
 
 type deployRun struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	l        DeployListener
-	s        deployServer
-	trust    chan bool
-	answer   chan int
+	ctx    context.Context
+	cancel context.CancelFunc
+	l      DeployListener
+	s      deployServer
+	trust  chan bool
+	answer chan int
+	// percent, stopping and conn are also read by DeployCancel, from another thread: under mu.
+	mu       sync.Mutex
 	percent  int
 	stopping bool
 	conn     net.Conn
@@ -67,7 +69,9 @@ var (
 )
 
 func (r *deployRun) update(percent int, step string) {
+	r.mu.Lock()
 	r.percent = percent
+	r.mu.Unlock()
 	r.l.Progress(percent, step)
 }
 
@@ -149,7 +153,14 @@ func (r *deployRun) connect() error {
 	if err != nil {
 		return err
 	}
+	r.mu.Lock()
 	r.conn = conn
+	stopping := r.stopping
+	r.mu.Unlock()
+	if stopping {
+		_ = conn.Close()
+		return context.Canceled
+	}
 	_ = conn.SetDeadline(time.Now().Add(150 * time.Second)) // handshake, host key question included
 	c, chans, reqs, err := ssh.NewClientConn(conn, address, &ssh.ClientConfig{User: r.s["user"], Auth: auth,
 		HostKeyCallback: r.hostKey, Timeout: 30 * time.Second})
@@ -312,7 +323,9 @@ func (r *deployRun) artifact(link, sum string) ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	chunk := make([]byte, 65536)
+	r.mu.Lock()
 	start := r.percent
+	r.mu.Unlock()
 	for {
 		n, err := resp.Body.Read(chunk)
 		buf.Write(chunk[:n])

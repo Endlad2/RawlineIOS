@@ -30,8 +30,8 @@ func init() {
 func wdttPlusAccount(ctx context.Context, cfg map[string]any) (func(), error) {
 	account, ok := cfg["turn_account"].(map[string]any)
 	if !ok {
-		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
-		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
+		// Hashes only: no helper of another transport may stand in for them.
+		clearTurnAccountEnv()
 		return func() {}, nil
 	}
 	data, _ := json.Marshal(account)
@@ -39,12 +39,7 @@ func wdttPlusAccount(ctx context.Context, cfg map[string]any) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("Аккаунт не выдал TURN для WDTT Plus: %w", err)
 	}
-	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_URL", address)
-	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_KEY", key)
-	return func() {
-		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
-		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
-	}, nil
+	return setTurnAccountEnv(address, key), nil
 }
 
 func wdttPlusLaunch(cfg map[string]any) ([]string, string, error) {

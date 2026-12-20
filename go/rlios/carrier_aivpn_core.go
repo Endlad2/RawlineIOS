@@ -86,7 +86,9 @@ type aivpnCarrier struct {
 	cancel   context.CancelFunc
 	listener net.Listener
 	files    []*os.File
-	device   tun.Device
+	device   tun.Device // set by serve once the session is up; under deviceMu
+	deviceMu sync.Mutex
+	released sync.Once
 	done     chan struct{}
 	locked   bool
 }
@@ -196,13 +198,21 @@ func (c *aivpnCarrier) Start(ctx context.Context, spec CarrierSpec, log func(str
 		}
 		C.aivpn_clear_pending_stop()
 		for attempt := 0; run.Err() == nil; attempt++ {
+			began := time.Now()
 			code := C.rlios_aivpn_run(C.int(fds[0]), host, C.int(key.Port), serverKey, psk, dev, C.int(level),
 				C.uintptr_t(id), signing, poly, preferred, mop)
 			if run.Err() != nil {
 				return
 			}
-			if code != 0 {
-				log(fmt.Sprintf("AIVPN session ended (%d), reconnecting", int(code)))
+			// 0 is a rekey: the next session starts at once, unless sessions keep ending right away.
+			if code == 0 && time.Since(began) >= 5*time.Second {
+				attempt = -1
+			} else {
+				if code == 0 {
+					log("AIVPN session ended at once, reconnecting")
+				} else {
+					log(fmt.Sprintf("AIVPN session ended (%d), reconnecting", int(code)))
+				}
 				select {
 				case <-run.Done():
 					return
@@ -253,7 +263,14 @@ func (c *aivpnCarrier) serve(run context.Context, key aivpnKey, ready chan struc
 		log("AIVPN: " + err.Error())
 		return
 	}
+	c.deviceMu.Lock()
+	if run.Err() != nil {
+		c.deviceMu.Unlock()
+		_ = device.Close()
+		return
+	}
 	c.device = device
+	c.deviceMu.Unlock()
 	go func() {
 		buf := make([]byte, 1600)
 		for run.Err() == nil {
@@ -289,21 +306,37 @@ func (c *aivpnCarrier) Close() error {
 	if c.listener != nil {
 		_ = c.listener.Close()
 	}
-	if c.device != nil {
-		_ = c.device.Close()
+	c.deviceMu.Lock()
+	device := c.device
+	c.device = nil
+	c.deviceMu.Unlock()
+	if device != nil {
+		_ = device.Close()
+	}
+	release := func() {
+		c.released.Do(func() {
+			for _, f := range c.files {
+				_ = f.Close()
+			}
+			if c.locked {
+				c.locked = false
+				aivpnRunning.Unlock()
+			}
+		})
 	}
 	if c.done != nil {
 		select {
 		case <-c.done:
 		case <-time.After(5 * time.Second):
+			// The Rust session still holds its end of the socket pair: its descriptor must not be closed
+			// (and reused) under it, nor another AIVPN start before it returns.
+			go func() {
+				<-c.done
+				release()
+			}()
+			return errors.New("AIVPN did not stop in 5 s")
 		}
 	}
-	for _, f := range c.files {
-		_ = f.Close()
-	}
-	if c.locked {
-		c.locked = false
-		aivpnRunning.Unlock()
-	}
+	release()
 	return nil
 }

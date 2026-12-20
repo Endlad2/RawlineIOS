@@ -105,7 +105,11 @@ enum WebDAVClient {
         try check(response)
         let hrefs = HrefParser.parse(data)
         return hrefs.compactMap { href -> WebDAVEntry? in
-            guard let url = URL(string: href, relativeTo: folder)?.absoluteURL else { return nil }
+            // Only files of the same server: the login goes with every download (Basic auth), so a listing
+            // must not point it at another host.
+            guard let url = URL(string: href, relativeTo: folder)?.absoluteURL,
+                  url.scheme?.lowercased() == folder.scheme?.lowercased(), url.host?.lowercased() == folder.host?.lowercased(),
+                  url.port == folder.port else { return nil }
             let name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
             let lower = name.lowercased()
             guard lower.hasSuffix(".thrbackup") || lower.hasSuffix(".rwlbackup") || (lower.hasPrefix("rawline-ios") && lower.hasSuffix(".json")),

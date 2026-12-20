@@ -79,9 +79,14 @@ func wdttPlusCall(serverJSON string, timeout time.Duration, args ...string) (map
 	}
 	_, out, err := r.exec(root, timeout, true, strings.NewReader(input))
 	if err != nil {
-		return nil, err
+		// The server's own output may carry the passwords sent to it: masked as deploy errors are.
+		return nil, errors.New(r.redact(err.Error()))
 	}
-	return wdttPlusAnswer(out)
+	answer, err := wdttPlusAnswer(out)
+	if err != nil {
+		return nil, errors.New(r.redact(err.Error()))
+	}
+	return answer, nil
 }
 
 func wdttPlusJSON(v any) string {

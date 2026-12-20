@@ -198,10 +198,12 @@ func startSlipstream(ctx context.Context, c config, configPath string) (*slipstr
 	if err != nil {
 		return nil, err
 	}
-	id := make([]byte, 4)
+	// An extension's temporary folder is long (/private/var/mobile/Containers/Data/PluginKitPlugin/<UUID>/tmp/,
+	// 93 bytes) and a Unix socket path has 103 on Darwin (sun_path 104 with its NUL): a short name fits.
+	id := make([]byte, 3)
 	_, _ = rand.Read(id)
-	socket := filepath.Join(os.TempDir(), "rlss-"+hex.EncodeToString(id)+".sock")
-	if len(socket) > 100 {
+	socket := filepath.Join(os.TempDir(), "rl"+hex.EncodeToString(id)+".s")
+	if len(socket) > 103 {
 		return nil, errors.New("the Slipstream socket path is too long")
 	}
 	args := []string{"slipstream-client", "--tcp-listen-host", socket, "--tcp-listen-port", "1", "--domain", c.Domain}

@@ -178,6 +178,9 @@ def slipstream(root: Path):
 // RawlineIOS: the Network Extension calls this with the arguments slipstream-client takes on the command
 // line (the program name first); rlios_slipstream_stop() ends the run (go/patches/rust_ios.py).
 static RLIOS_STOP: std::sync::Mutex<Option<std::sync::Arc<tokio::sync::Notify>>> = std::sync::Mutex::new(None);
+// A stop counts only while a run is on: one that comes after its run ended must not leave a permit
+// (Notify keeps one) that ends the next run at once.
+static RLIOS_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn rlios_stop_requested() -> std::sync::Arc<tokio::sync::Notify> {
     RLIOS_STOP.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).clone()
@@ -185,7 +188,12 @@ fn rlios_stop_requested() -> std::sync::Arc<tokio::sync::Notify> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rlios_slipstream_stop() {
-    rlios_stop_requested().notify_one();
+    let stop = RLIOS_STOP.lock().unwrap_or_else(|e| e.into_inner());
+    if RLIOS_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Some(notify) = stop.as_ref() {
+            notify.notify_one();
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -193,12 +201,21 @@ pub unsafe extern "C" fn rlios_slipstream_main(argc: i32, argv: *const *const st
     let args: Vec<String> = (0..argc.max(0) as usize)
         .map(|i| unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_string_lossy().into_owned())
         .collect();
+    {
+        let mut stop = RLIOS_STOP.lock().unwrap_or_else(|e| e.into_inner());
+        *stop = Some(Default::default());
+        RLIOS_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     let code = match std::panic::catch_unwind(move || rlios_main(args)) {
         Ok(code) => code,
         Err(payload) => payload.downcast_ref::<slipstream_core::cli::RliosExit>().map_or(70, |exit| exit.0),
     };
     // A stop that came for this run must not end the next one.
-    *RLIOS_STOP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    {
+        let mut stop = RLIOS_STOP.lock().unwrap_or_else(|e| e.into_inner());
+        RLIOS_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        *stop = None;
+    }
     code
 }
 """

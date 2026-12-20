@@ -257,10 +257,10 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		return RunConfig{}, err
 	}
 	strategy := "prefer_ipv4"
-	address := []string{"172.19.0.1/30"}
-	if settings.IPv6 {
-		address = append(address, "fdfe:dcba:9876::1/126")
-	} else {
+	// The tunnel claims IPv6 even with IPv6 off: iOS sends a family the tunnel has no route for past it,
+	// outside the VPN (Android's VpnService blocks such a family instead). With IPv6 off it is refused below.
+	address := []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"}
+	if !settings.IPv6 {
 		strategy = "ipv4_only"
 	}
 
@@ -272,11 +272,18 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		rules = append(rules, map[string]any{"action": "sniff", "sniffer": []string{"dns"}})
 	}
 	rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
+	if !settings.IPv6 {
+		// Apps fall back to IPv4 at once on the refusal.
+		rules = append(rules, map[string]any{"ip_version": 6, "action": "reject"})
+	}
 	if lan != nil {
 		// Devices on the LAN proxy never reach this phone's own loopback services (the clash API,
 		// the dashboard, the Xray and transport bridges).
-		rules = append(rules, map[string]any{"inbound": []string{"lan-in"}, "ip_cidr": []string{"127.0.0.0/8", "::1/128"}, "action": "reject"},
-			map[string]any{"inbound": []string{"lan-in"}, "domain": []string{"localhost"}, "action": "reject"})
+		// Names are refused by name and, resolved first, by address too (a public name may point at 127.0.0.1).
+		rules = append(rules,
+			map[string]any{"inbound": []string{"lan-in"}, "domain_suffix": []string{"localhost", "localhost."}, "action": "reject"},
+			map[string]any{"inbound": []string{"lan-in"}, "action": "resolve"},
+			map[string]any{"inbound": []string{"lan-in"}, "ip_cidr": []string{"127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128"}, "action": "reject"})
 	}
 	if settings.BypassLAN {
 		rules = append(rules, map[string]any{"ip_is_private": true, "outbound": tagDirect})

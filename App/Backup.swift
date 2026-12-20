@@ -173,7 +173,10 @@ extension ProfileStore {
             let url = text(stmt, 2).trimmingCharacters(in: .whitespaces)
             guard let u = URL(string: url), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return }
             let name = text(stmt, 1)
-            subscriptions[sqlite3_column_int64(stmt, 0)] = Subscription(name: name.isEmpty ? (u.host ?? url) : name, url: url)
+            // A subscription already here keeps its own id, so the backup's servers join it rather than a
+            // copy that is then left out (which orphaned them).
+            subscriptions[sqlite3_column_int64(stmt, 0)] = db.subscriptions.first { $0.url == url }
+                ?? Subscription(name: name.isEmpty ? (u.host ?? url) : name, url: url)
         }
         var added: [StoredProfile] = []
         var skipped = 0
@@ -192,9 +195,10 @@ extension ProfileStore {
             if parsed.isEmpty { skipped += 1 }
             added.append(contentsOf: parsed)
         }
-        let existing = Set(db.subscriptions.map(\.url))
+        let existing = Set(db.subscriptions.map(\.id))
         var next = db
-        next.subscriptions.append(contentsOf: subscriptions.values.filter { !existing.contains($0.url) })
+        var seen = Set<UUID>()
+        next.subscriptions.append(contentsOf: subscriptions.values.filter { !existing.contains($0.id) && seen.insert($0.id).inserted })
         next.profiles.append(contentsOf: added)
         if next.selected == nil { next.selected = added.first(where: \.supported)?.id }
         replaceAll(database: next, settings: settings)

@@ -97,7 +97,10 @@ func DeployStart(serverJSON, savedJSON string, uninstall bool, listener DeployLi
 		config, err := r.run(uninstall)
 		text := ""
 		if err != nil {
-			if r.stopping || errors.Is(err, context.Canceled) {
+			r.mu.Lock()
+			stopping := r.stopping
+			r.mu.Unlock()
+			if stopping || errors.Is(err, context.Canceled) {
 				text = "Операция остановлена. Уже выполненные на VPS шаги не откатываются: при необходимости запустите установку или удаление заново."
 			} else {
 				text = r.redact(err.Error())
@@ -141,11 +144,14 @@ func DeployAnswer(choice int) {
 // DeployCancel breaks the running operation off.
 func DeployCancel() {
 	if r := currentDeploy(); r != nil {
+		r.mu.Lock()
 		r.stopping = true
-		r.l.Progress(r.percent, "Остановка…")
+		percent, conn := r.percent, r.conn
+		r.mu.Unlock()
+		r.l.Progress(percent, "Остановка…")
 		r.cancel()
-		if r.conn != nil {
-			_ = r.conn.Close()
+		if conn != nil {
+			_ = conn.Close()
 		}
 	}
 }

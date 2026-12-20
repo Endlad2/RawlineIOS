@@ -27,6 +27,8 @@ final class ProfileStore: ObservableObject {
     /// The servers file could not be read when the store loaded (before the first unlock): nothing is saved
     /// over it until reloadIfUnread() reads it.
     private var unread = ProfileDatabase.unreadable
+    /// The same for the settings: defaults are never saved over a file that could not be read.
+    private var settingsUnread = VPNSettings.unreadable
 
     init() {
         upgradeEngines()
@@ -34,6 +36,13 @@ final class ProfileStore: ObservableObject {
 
     /// Reads the servers again when the first load could not (the app became active after an unlock).
     func reloadIfUnread() {
+        if settingsUnread {
+            let fresh = VPNSettings.load()
+            if !VPNSettings.unreadable {
+                settingsUnread = false
+                settings = fresh
+            }
+        }
         guard unread else { return }
         let fresh = ProfileDatabase.load()
         guard !ProfileDatabase.unreadable else { return }
@@ -199,6 +208,8 @@ final class ProfileStore: ObservableObject {
                 output = RliosFilterProfiles(output, sub.include ?? "", sub.exclude ?? "", &error)
                 if let error { throw error }
             }
+            // Removed while it loaded: its servers would be left without a subscription.
+            guard db.subscriptions.contains(where: { $0.id == sub.id }) else { return }
             let fresh = StoredProfile.fromParserOutput(output, group: sub.id.uuidString)
             let selectedLink = db.profiles.first { $0.id == db.selected && $0.group == sub.id.uuidString }?.link
             db.profiles.removeAll { $0.group == sub.id.uuidString }
@@ -407,6 +418,7 @@ final class ProfileStore: ObservableObject {
     }
 
     func saveSettings() {
+        guard !settingsUnread else { return }
         do { try settings.save() } catch { message = error.localizedDescription }
     }
 
@@ -420,6 +432,8 @@ final class ProfileStore: ObservableObject {
 
     private func persist() {
         guard !unread else { return }
+        // A deleted server is no longer the selected one.
+        if let selected = db.selected, !db.profiles.contains(where: { $0.id == selected }) { db.selected = nil }
         do { try db.save() } catch { message = error.localizedDescription }
         objectWillChange.send()
     }

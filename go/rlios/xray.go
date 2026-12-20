@@ -83,7 +83,7 @@ func withEngineOfLink(p Profile) Profile {
 	if p.Type != "vless" || p.Xray != nil || p.Config != nil || !strings.HasPrefix(strings.ToLower(p.Link), "vless://") {
 		return p
 	}
-	u, err := url.Parse(p.Link)
+	u, err := parseURL(p.Link)
 	if err != nil || !vlessNeedsXray(u.Query()) {
 		return p
 	}

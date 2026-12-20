@@ -2,6 +2,7 @@ package rlios
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -63,6 +64,20 @@ func TestBuildConfigWireGuardEndpoint(t *testing.T) {
 	}
 	if c["dns"].(map[string]any)["strategy"] != "ipv4_only" {
 		t.Fatal("ipv6 off must force ipv4_only")
+	}
+	// IPv6 off still takes IPv6 into the tunnel (no leak past it) and refuses it there.
+	inbound := c["inbounds"].([]any)[0].(map[string]any)
+	if len(inbound["address"].([]any)) != 2 {
+		t.Fatalf("tun must claim IPv6: %v", inbound["address"])
+	}
+	refused := false
+	for _, r := range c["route"].(map[string]any)["rules"].([]any) {
+		if m, _ := r.(map[string]any); fmt.Sprint(m["ip_version"]) == "6" && m["action"] == "reject" {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("ipv6 off must refuse IPv6")
 	}
 }
 

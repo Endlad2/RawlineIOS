@@ -23,6 +23,8 @@ struct MobileHomeView: View {
     @State private var captcha: CaptchaRequest?
     @State private var openConnect: OpenConnectChallenge?
     @State private var dismissedOpenConnect = ""
+    /// The captcha just answered: the tunnel may still report it until the answer reaches it.
+    @State private var answeredCaptcha = ""
     @State private var showingImport = false
     @State private var importText = ""
     @State private var editing: EditorTarget?
@@ -97,6 +99,7 @@ struct MobileHomeView: View {
             }
             .sheet(item: $captcha) { request in
                 CaptchaView(request: request) { result in
+                    answeredCaptcha = request.id
                     captcha = nil
                     Task { await vpn.submitCaptcha(result) }
                 }
@@ -752,7 +755,7 @@ struct MobileHomeView: View {
             // The transports' steps from the start, so the caption follows the connection as it comes up.
             transports = await vpn.transportStatus()
             if vpn.status == .connected { memory = await vpn.memoryStatus() }
-            if captcha == nil, let request = await vpn.pendingCaptcha() { captcha = request }
+            if captcha == nil, let request = await vpn.pendingCaptcha(), request.id != answeredCaptcha { captcha = request }
             if openConnect == nil, let challenge = await vpn.pendingOpenConnectAuth(), challenge.challenge.id != dismissedOpenConnect {
                 openConnect = challenge
             }

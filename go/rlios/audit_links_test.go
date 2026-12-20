@@ -57,3 +57,12 @@ func TestChainRealityLaterHop(t *testing.T) {
 		t.Fatalf("no sing-box REALITY hop: %v", s.outbounds)
 	}
 }
+
+func TestAdaptFullConfigTun(t *testing.T) {
+	in := map[string]any{"type": "tun", "stack": "gvisor", "auto_route": false, "mtu": float64(9000), "inet4_address": "10.0.0.1/30"}
+	adaptTun(in)
+	addr, _ := in["address"].([]any)
+	if in["stack"] != nil || in["auto_route"] != true || in["mtu"] != nil || len(addr) != 2 || in["inet4_address"] != nil {
+		t.Fatalf("%v", in)
+	}
+}
