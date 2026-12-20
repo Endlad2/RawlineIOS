@@ -82,6 +82,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Rawline
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIAppFonts: [Geologica-Regular.ttf, Geologica-Medium.ttf, Geologica-Bold.ttf]
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
@@ -143,6 +145,8 @@ targets:
       path: Tunnel/Info.plist
       properties:
         CFBundleDisplayName: Rawline Tunnel
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
@@ -172,6 +176,8 @@ targets:
       path: Widget/Info.plist
       properties:
         CFBundleDisplayName: Rawline
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
