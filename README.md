@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="App/Assets.xcassets/AppIcon.appiconset/icon-1024.png" width="128" alt="Rawline">
+<img src="docs/icon.png" width="128" alt="Rawline">
 
 # RawlineIOS
 
