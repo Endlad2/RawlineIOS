@@ -646,7 +646,7 @@ struct LayoutMiniature: View {
     private var control: some View {
         VStack(spacing: 4) {
             OrbView(connected: false, connecting: false).frame(width: layout.orbSize, height: layout.orbSize)
-                .padding(.bottom, -layout.orbSize * 0.16)
+                .padding(.bottom, -layout.orbSize * 0.26)
             Text("Нажмите, чтобы подключиться").font(.geologica(16)).foregroundStyle(palette.muted)
             Text("Подписка").font(.geologica(13)).foregroundStyle(palette.muted)
             HStack(spacing: 7) {

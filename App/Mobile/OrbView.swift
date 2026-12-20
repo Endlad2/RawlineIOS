@@ -29,12 +29,15 @@ struct OrbView: View {
         .drawingGroup()
     }
 
+    /// The disc's radius in a frame of `side`: RawlineMobile's 0.27 of a 190 dp button in a 240 pt one.
+    static func radius(_ side: CGFloat) -> CGFloat { side * 0.27 * 190 / 240 }
+
     private func draw(_ canvas: inout GraphicsContext, size: CGSize, now: Date) {
         let m = model
         let cx = size.width / 2, cy = size.height / 2
-        // The disc: about 107 pt across in a 220 pt square, as on a 1080 px Android screen.
-        // Only the disc gives under the finger (RawlineMobile: pressScale 0.92), the rest stays put.
-        let base = min(size.width, size.height) * 0.245 * m.press
+        // The disc as RawlineMobile's: radius 0.27 of its 190 dp button (148 compact), here a 240 pt frame
+        // (190 compact), so 51 pt (40 pt) as there. Only the disc gives under the finger (pressScale 0.92).
+        let base = Self.radius(min(size.width, size.height)) * m.press
         let ink = palette.text
         let day = palette.light
 
@@ -68,6 +71,8 @@ struct OrbView: View {
             if step == 0 { edge.move(to: p) } else { edge.addLine(to: p) }
         }
         edge.closeSubpath()
+        // RawlineMobile draws the body, the glint and the caustic as one shader at one alpha: by night
+        // (127 + 128 lit) / 255, by day whole.
         let bodyAlpha = day ? 1 : (127 + 128 * m.lit) / 255
         // A drop: thin at the top, gathering light low in its body.
         canvas.fill(edge, with: .radialGradient(
@@ -77,10 +82,10 @@ struct OrbView: View {
         // The bright patch high on the left.
         let light: Double = 241.0 * Double.pi / 180
         canvas.fill(edge, with: .radialGradient(
-            Gradient(colors: [Color(white: 1, opacity: (day ? 200 : 60) / 255), .clear]),
+            Gradient(colors: [Color(white: 1, opacity: (day ? 200 : 60) / 255 * bodyAlpha), .clear]),
             center: CGPoint(x: cx + base * 0.7 * CGFloat(Foundation.cos(light)), y: cy + base * 0.7 * CGFloat(Foundation.sin(light))), startRadius: 0, endRadius: base * 0.8))
         // The caustic glow low in the body.
-        let causticAlpha = day ? 22.0 / 255 : 80.0 / 255 * (108 + 147 * m.lit) / 255
+        let causticAlpha = day ? 22.0 / 255 : 80.0 / 255 * bodyAlpha
         canvas.fill(edge, with: .radialGradient(
             Gradient(colors: [(day ? Color.black : Color.white).opacity(causticAlpha), .clear]),
             center: CGPoint(x: cx, y: cy + base * 1.05), startRadius: 0, endRadius: base * 0.85))
@@ -156,7 +161,8 @@ struct OrbButton: View {
                 .simultaneousGesture(DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         guard enabled else { return }
-                        let r = min(box.size.width, box.size.height) / 2
+                        // Only a touch on the disc presses it (RawlineMobile: 1.35 of its radius).
+                        let r = OrbView.radius(min(box.size.width, box.size.height)) * 1.35
                         let d = hypot(value.location.x - box.size.width / 2, value.location.y - box.size.height / 2)
                         if hypot(value.translation.width, value.translation.height) >= 12 { moved = true }
                         inside = d <= r && !moved

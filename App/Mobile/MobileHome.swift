@@ -377,15 +377,16 @@ struct MobileHomeView: View {
                       enabled: store.selected != nil && store.selected?.supported != false, action: toggle)
                 .frame(width: layout.orbSize, height: layout.orbSize)
                 .padding(.top, 10)
-            .padding(.bottom, -layout.orbSize * 0.16)
+            .padding(.bottom, -layout.orbSize * 0.26)
+            // RawlineMobile's orb text: the status 13, the time 16 bold, the subscription and server 12.
             Text(caption)
-                .font(.geologica(16)).foregroundStyle(palette.muted)
+                .font(.geologica(13)).foregroundStyle(palette.muted)
                 .contentTransition(.opacity)
                 .id(caption)
                 .transition(.opacity)
             if connected, let since = vpn.connectedDate {
                 TimelineView(.periodic(from: since, by: 1)) { context in
-                    Text(Self.elapsed(context.date.timeIntervalSince(since))).font(.geologica(21, .bold)).monospacedDigit()
+                    Text(Self.elapsed(context.date.timeIntervalSince(since))).font(.geologica(16, .bold)).monospacedDigit()
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
@@ -395,7 +396,7 @@ struct MobileHomeView: View {
                 // One line, "subscription  ·  server", as RawlineMobile draws it; two lines only when it does not fit.
                 let split = CountryFlags.split(selected.name)
                 let server = HStack(spacing: 5) {
-                    FlagBadge(flag: split.flag).frame(width: 16, height: 16)
+                    FlagBadge(flag: split.flag).frame(width: 13, height: 13)
                     Text(split.rest).foregroundStyle(palette.text).lineLimit(1)
                 }
                 ViewThatFits(in: .horizontal) {
@@ -408,7 +409,7 @@ struct MobileHomeView: View {
                         server
                     }
                 }
-                .font(.geologica(15))
+                .font(.geologica(12))
                 .padding(.horizontal, 24)
             }
             if connected, let memory {
