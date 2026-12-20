@@ -8,6 +8,9 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"RawlineCore/mobile"
 )
@@ -18,9 +21,11 @@ type URLTestCallback interface {
 	OnDone()
 }
 
-// URLTest measures every profile of profilesJSON (a JSON array of Profile) in the app process:
-// one probe box with all of them (BuildProbeConfig), RawlineCore's batch URL test, results as they
-// land. Runs asynchronously; OnDone is always called once.
+// URLTest measures every profile of profilesJSON (a JSON array of Profile) in the app process, as
+// RawlineMobile's UrlTestRunner: the plain profiles in one probe box that the core runs testConcurrent
+// at a time, and every native transport on its own (at most maxParallelProbes at once, each with the
+// relay timeout), so a slow TURN or VK start never holds the plain servers back. A lone plain profile
+// gets one retry after a transient failure. Results land as they come; OnDone is called once.
 func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callback URLTestCallback) error {
 	if callback == nil {
 		return errors.New("nil callback")
@@ -33,55 +38,163 @@ func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callba
 	if settingsJSON != "" {
 		_ = json.Unmarshal([]byte(settingsJSON), &settings)
 	}
-	run, skipped, err := buildProbeConfig(profiles, settings, true)
-	for i, reason := range skipped {
-		callback.OnResult(int32(i), -1, reason)
-	}
-	if err != nil {
-		callback.OnDone()
-		return nil
-	}
-	if err := run.AssignBridgePorts(freeLoopbackPort); err != nil {
-		return err
-	}
-	core, err := json.Marshal(run.Core)
-	if err != nil {
-		return err
-	}
 	if testURL == "" {
-		testURL = "https://www.gstatic.com/generate_204"
+		testURL = "https://www.google.com/generate_204"
 	}
 	if timeoutMs <= 0 {
 		timeoutMs = 5000
 	}
-	request := &mobile.TestRequest{CoreConfig: string(core), URL: testURL, TimeoutMs: timeoutMs, MaxConcurrency: 8}
-	if run.Xray != nil {
-		xray, err := json.Marshal(run.Xray)
-		if err != nil {
-			return err
-		}
-		request.NeedXray, request.XrayConfig, request.XrayOutboundDNSStrategy = true, string(xray), run.XrayDNSStrategy
-	}
-	for i := range profiles {
-		if _, skip := skipped[i]; !skip {
-			request.AddOutboundTag(ProbeTag(i))
+	var plain, native []int
+	for i, p := range profiles {
+		if needsCarrier(p) {
+			native = append(native, i)
+		} else {
+			plain = append(plain, i)
 		}
 	}
-	stop, err := startProbeCarriers(run.Carriers)
-	if err != nil {
-		return err
+	generation := urlTestGeneration.Load()
+	var mu sync.Mutex
+	report := func(index int, latency int32, err string) {
+		mu.Lock()
+		defer mu.Unlock()
+		callback.OnResult(int32(index), latency, err)
 	}
-	if stop != nil && request.TimeoutMs < 15000 {
-		// A native transport needs its handshake (TURN, WebRTC, DNS session) before the first request.
-		request.TimeoutMs = 15000
-	}
-	if err := mobile.StartURLTest(nil, nil, request, &urlTestAdapter{callback: callback, stop: stop}); err != nil {
-		if stop != nil {
-			stop()
+	go func() {
+		var wg sync.WaitGroup
+		if len(plain) > 0 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				runURLGroup(profiles, plain, settings, false, testURL, timeoutMs, testConcurrent, generation, report)
+			}()
 		}
-		return err
-	}
+		slots := make(chan struct{}, maxParallelProbes)
+		for _, index := range native {
+			wg.Add(1)
+			go func(index int) {
+				defer wg.Done()
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				runURLGroup(profiles, []int{index}, settings, true, testURL, relayTestTimeoutMs, 1, generation, report)
+			}(index)
+		}
+		wg.Wait()
+		callback.OnDone()
+	}()
 	return nil
+}
+
+const (
+	// RawlineMobile's defaults: test_concurrent 32, relay_test_timeout_ms 10000, MAX_PARALLEL_PROBES 3.
+	testConcurrent     = 32
+	relayTestTimeoutMs = 10000
+	maxParallelProbes  = 3
+)
+
+// urlTestGeneration moves on with every stop: a group that has not started yet when the test is
+// stopped reports itself aborted instead of starting.
+var urlTestGeneration atomic.Int64
+
+func needsCarrier(p Profile) bool {
+	var one proxySet
+	if err := one.add(p, ProbeTag(0), ""); err != nil {
+		return false
+	}
+	return len(one.carriers) > 0
+}
+
+// runURLGroup measures profiles[indices] in one probe box and blocks until the core is done.
+func runURLGroup(profiles []Profile, indices []int, settings Settings, native bool, testURL string, timeoutMs int32,
+	concurrency int32, generation int64, report func(int, int32, string)) {
+	group := make([]Profile, len(indices))
+	for j, i := range indices {
+		group[j] = profiles[i]
+	}
+	measure := func(emit func(int, int32, string)) {
+		if urlTestGeneration.Load() != generation {
+			for j := range indices {
+				emit(j, -1, "test aborted")
+			}
+			return
+		}
+		run, skipped, err := buildProbeConfig(group, settings, native)
+		for j, reason := range skipped {
+			emit(j, -1, reason)
+		}
+		if err != nil {
+			return
+		}
+		fail := func(err error) {
+			for j := range indices {
+				if _, skip := skipped[j]; !skip {
+					emit(j, -1, err.Error())
+				}
+			}
+		}
+		if err := run.AssignBridgePorts(freeLoopbackPort); err != nil {
+			fail(err)
+			return
+		}
+		core, err := json.Marshal(run.Core)
+		if err != nil {
+			fail(err)
+			return
+		}
+		request := &mobile.TestRequest{CoreConfig: string(core), URL: testURL, TimeoutMs: timeoutMs, MaxConcurrency: concurrency}
+		if run.Xray != nil {
+			xray, err := json.Marshal(run.Xray)
+			if err != nil {
+				fail(err)
+				return
+			}
+			request.NeedXray, request.XrayConfig, request.XrayOutboundDNSStrategy = true, string(xray), run.XrayDNSStrategy
+		}
+		for j := range group {
+			if _, skip := skipped[j]; !skip {
+				request.AddOutboundTag(ProbeTag(j))
+			}
+		}
+		stop, err := startProbeCarriers(run.Carriers)
+		if err != nil {
+			fail(err)
+			return
+		}
+		done := make(chan struct{})
+		adapter := &urlTestAdapter{emit: emit, done: func() {
+			if stop != nil {
+				stop()
+			}
+			close(done)
+		}}
+		if err := mobile.StartURLTest(nil, nil, request, adapter); err != nil {
+			if stop != nil {
+				stop()
+			}
+			fail(err)
+			return
+		}
+		<-done
+	}
+	emit := func(j int, latency int32, err string) { report(indices[j], latency, err) }
+	if native || len(indices) != 1 {
+		measure(emit)
+		return
+	}
+	// A single, independent retry after a transient DNS or connection failure (retryUrlFailure).
+	var latency int32
+	var reason string
+	measure(func(_ int, l int32, e string) { latency, reason = l, e })
+	if reason != "" && retryURLFailure(reason) && urlTestGeneration.Load() == generation {
+		time.Sleep(250 * time.Millisecond)
+		measure(func(_ int, l int32, e string) { latency, reason = l, e })
+	}
+	emit(0, latency, reason)
+}
+
+func retryURLFailure(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	return r == "eof" || strings.HasSuffix(r, ": eof") || strings.HasSuffix(r, "context deadline exceeded") ||
+		strings.HasSuffix(r, "i/o timeout") || strings.HasSuffix(r, "connection reset by peer")
 }
 
 // startProbeCarriers starts the native transports of a probe set in the app process (the app is not
@@ -112,11 +225,14 @@ func startProbeCarriers(specs []CarrierSpec) (func(), error) {
 }
 
 // StopURLTests cancels running tests (their OnDone still fires).
-func StopURLTests() { mobile.StopTests() }
+func StopURLTests() {
+	urlTestGeneration.Add(1)
+	mobile.StopTests()
+}
 
 type urlTestAdapter struct {
-	callback URLTestCallback
-	stop     func()
+	emit func(index int, latencyMs int32, err string)
+	done func()
 }
 
 func (a *urlTestAdapter) OnResult(tag string, latencyMs int32, err string) {
@@ -127,17 +243,12 @@ func (a *urlTestAdapter) OnResult(tag string, latencyMs int32, err string) {
 	if err != "" {
 		latencyMs = -1
 	}
-	a.callback.OnResult(int32(index), latencyMs, err)
+	a.emit(index, latencyMs, err)
 }
 
 func (a *urlTestAdapter) OnVPNStatus(string, bool, string, string) {}
 
-func (a *urlTestAdapter) OnDone() {
-	if a.stop != nil {
-		a.stop()
-	}
-	a.callback.OnDone()
-}
+func (a *urlTestAdapter) OnDone() { a.done() }
 
 // IPTestCallback receives the exit IP and its country for each profile index.
 type IPTestCallback interface {

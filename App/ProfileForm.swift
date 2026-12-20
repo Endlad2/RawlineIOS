@@ -1,75 +1,96 @@
 import SwiftUI
 
-/// Form fields over the editor's JSON, as RawlineMobile's per-type profile screens (`ui/profile/*`): the
-/// common settings of each type as fields, everything else stays in the JSON below. A field writes straight
-/// into the JSON text; an empty field removes its key.
+/// RawlineMobile's per-protocol profile screens (`ui/profile/*SettingsActivity`, `res/xml/*_preferences.xml`) over
+/// the editor's JSON: the same sections, fields, Russian titles and choices, generated into
+/// ProtocolForms.generated.swift by tools/gen_protocol_forms.py, and the same rules for what shows when (TLS off
+/// hides its fields, the transport type picks its own, and so on). A field writes straight into the JSON text;
+/// an empty one removes its key. Whatever has no field stays editable in the JSON below.
 struct ProfileFormFields: View {
     @Binding var text: String
 
     var body: some View {
-        if let object = Self.object(text), let type = object["type"] as? String, let fields = Self.fields[type] {
-            Section("Основное") {
-                ForEach(fields.main) { field in row(field, object) }
-            }
-            if Self.tlsTypes.contains(type) {
-                Section("TLS") {
-                    ForEach(Self.tlsFields) { field in row(field, object) }
-                }
-            }
-            if Self.transportTypes.contains(type) {
-                Section("Транспорт") {
-                    ForEach(Self.transportFields) { field in row(field, object) }
+        if let object = Self.object(text), let screen = ProtocolForms.screen(for: object),
+           let sections = ProtocolForms.screens[screen] {
+            ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                let fields = section.fields.filter { ProtocolForms.visible($0, in: object, screen: screen) }
+                if !fields.isEmpty {
+                    Section(section.title.isEmpty ? "Основное" : section.title) {
+                        ForEach(fields, id: \.key) { field in row(field, object, screen) }
+                    }
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func row(_ field: FormField, _ object: [String: Any]) -> some View {
+    private func row(_ field: ProtocolForms.Field, _ object: [String: Any], _ screen: String) -> some View {
+        let path = ProtocolForms.path(field, in: object, screen: screen)
+        let current = Self.value(object, path)
         switch field.kind {
         case .toggle:
-            Toggle(field.label, isOn: Binding(
-                get: { (Self.value(object, field.path) as? Bool) ?? false },
-                set: { (on: Bool) in write(field, on ? true : nil) }))
-        case .choice(let options):
-            Picker(field.label, selection: Binding(
-                get: { Self.value(object, field.path).map { "\($0)" } ?? "" },
-                set: { (value: String) in write(field, value.isEmpty ? nil : value) })) {
-                    Text("—").tag("")
-                    ForEach(options, id: \.self) { Text($0).tag($0) }
+            Toggle(field.title, isOn: Binding(
+                get: { (current as? Bool) ?? (field.fallback == "true") },
+                set: { (on: Bool) in write(path, on ? true : (field.fallback == "true" ? false : nil)) }))
+        case .choice:
+            let options = field.options
+            let tri = ProtocolForms.isTriState(options)
+            Picker(field.title, selection: Binding(
+                get: { () -> String in
+                    if tri { return (current as? Bool).map { $0 ? "1" : "2" } ?? "0" }
+                    return current.map { "\($0)" } ?? (field.fallback ?? "")
+                },
+                set: { (value: String) in
+                    if tri { write(path, value == "0" ? nil : value != "2") }
+                    else if value.isEmpty { write(path, nil) }
+                    else if current is NSNumber, !(current is Bool), let n = Int(value) { write(path, n) }
+                    else { write(path, value) }
+                })) {
+                    if !options.contains(where: { $0.1 == "" }) && !tri { Text("—").tag("") }
+                    ForEach(options, id: \.1) { Text($0.0).tag($0.1) }
                 }
         case .number:
-            TextField(field.label, text: Binding(
-                get: { Self.value(object, field.path).map { "\($0)" } ?? "" },
-                set: { write(field, Int($0.trimmingCharacters(in: .whitespaces))) }))
-                .keyboardType(.numberPad)
+            TextField(field.title, text: Binding(
+                get: { current.map { "\($0)" } ?? "" },
+                set: { (value: String) in
+                    let t = value.trimmingCharacters(in: .whitespaces)
+                    write(path, t.isEmpty ? nil : (Int(t).map { $0 as Any } ?? t))
+                }), prompt: Text(field.fallback ?? field.title))
+                .keyboardType(.numbersAndPunctuation)
+                .labeled(field.title)
+        case .list:
+            TextField(field.title, text: Binding(
+                get: { ProtocolForms.listText(current) },
+                set: { (value: String) in write(path, ProtocolForms.list(value, like: current)) }), axis: .vertical)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .labeled(field.title)
         case .secret:
-            SecureField(field.label, text: Binding(
-                get: { (Self.value(object, field.path) as? String) ?? "" },
-                set: { (value: String) in write(field, value.isEmpty ? nil : value) }))
+            SecureField(field.title, text: Binding(
+                get: { current.map { "\($0)" } ?? "" },
+                set: { (value: String) in write(path, value.isEmpty ? nil : value) }))
+                .labeled(field.title)
         case .text:
-            TextField(field.label, text: Binding(
-                get: { (Self.value(object, field.path) as? String) ?? "" },
-                set: { (value: String) in write(field, value.isEmpty ? nil : value) }))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+            TextField(field.title, text: Binding(
+                get: { current.map { "\($0)" } ?? "" },
+                set: { (value: String) in
+                    if value.isEmpty { write(path, nil) }
+                    else if current is NSNumber, !(current is Bool), let n = Int(value) { write(path, n) }
+                    else { write(path, value) }
+                }), prompt: field.fallback.map { Text($0) })
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .labeled(field.title)
         }
     }
 
-    private func write(_ field: FormField, _ newValue: String?) { write(field, newValue.map { $0 as Any }) }
-
-    private func write(_ field: FormField, _ newValue: Bool?) { write(field, newValue.map { $0 as Any }) }
-
-    private func write(_ field: FormField, _ newValue: Any?) {
+    private func write(_ path: String, _ newValue: Any?) {
         guard var object = Self.object(text) else { return }
-        Self.set(&object, Array(field.path.split(separator: ".").map(String.init)), newValue)
+        Self.set(&object, path.split(separator: ".").map(String.init), newValue)
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
            let json = String(data: data, encoding: .utf8) {
             text = json
         }
     }
 
-    // MARK: JSON access
+    // MARK: JSON access (a number in a path is an index: "peers.0.address")
 
     static func object(_ text: String) -> [String: Any]? {
         guard let data = text.data(using: .utf8) else { return nil }
@@ -79,7 +100,12 @@ struct ProfileFormFields: View {
     static func value(_ object: [String: Any], _ path: String) -> Any? {
         var current: Any? = object
         for key in path.split(separator: ".") {
-            current = (current as? [String: Any])?[String(key)]
+            if let index = Int(key) {
+                guard let array = current as? [Any], array.indices.contains(index) else { return nil }
+                current = array[index]
+            } else {
+                current = (current as? [String: Any])?[String(key)]
+            }
         }
         return current
     }
@@ -90,73 +116,23 @@ struct ProfileFormFields: View {
             object[first] = value
             return
         }
+        if let index = Int(path[1]) {
+            var array = object[first] as? [Any] ?? []
+            while array.count <= index { array.append([String: Any]()) }
+            if path.count == 2 {
+                if let value { array[index] = value }
+            } else {
+                var child = array[index] as? [String: Any] ?? [:]
+                set(&child, Array(path.dropFirst(2)), value)
+                array[index] = child
+            }
+            object[first] = array
+            return
+        }
         var child = object[first] as? [String: Any] ?? [:]
         set(&child, Array(path.dropFirst()), value)
         object[first] = child.isEmpty ? nil : child
     }
-
-    // MARK: Fields per type
-
-    struct FormField: Identifiable {
-        enum Kind { case text, secret, number, toggle, choice([String]) }
-        let path: String
-        let label: String
-        let kind: Kind
-        var id: String { path }
-        init(_ path: String, _ label: String, _ kind: Kind = .text) {
-            self.path = path
-            self.label = label
-            self.kind = kind
-        }
-    }
-
-    struct TypeFields { let main: [FormField] }
-
-    static let server = [FormField("server", "Сервер"), FormField("server_port", "Порт", .number)]
-
-    static let fields: [String: TypeFields] = [
-        "vless": TypeFields(main: server + [FormField("uuid", "UUID"), FormField("flow", "Flow", .choice(["xtls-rprx-vision"]))]),
-        "vmess": TypeFields(main: server + [FormField("uuid", "UUID"), FormField("alter_id", "Alter ID", .number),
-                                            FormField("security", "Шифрование", .choice(["auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305"]))]),
-        "trojan": TypeFields(main: server + [FormField("password", "Пароль", .secret)]),
-        "shadowsocks": TypeFields(main: server + [FormField("method", "Метод", .choice([
-            "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
-            "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305", "none"])),
-                                                  FormField("password", "Пароль", .secret)]),
-        "hysteria2": TypeFields(main: server + [FormField("password", "Пароль", .secret), FormField("up_mbps", "Отдача, Мбит/с", .number),
-                                                FormField("down_mbps", "Загрузка, Мбит/с", .number),
-                                                FormField("obfs.type", "Обфускация", .choice(["salamander"])),
-                                                FormField("obfs.password", "Пароль обфускации", .secret)]),
-        "tuic": TypeFields(main: server + [FormField("uuid", "UUID"), FormField("password", "Пароль", .secret),
-                                           FormField("congestion_control", "Управление перегрузкой", .choice(["cubic", "new_reno", "bbr"]))]),
-        "anytls": TypeFields(main: server + [FormField("password", "Пароль", .secret)]),
-        "socks": TypeFields(main: server + [FormField("username", "Пользователь"), FormField("password", "Пароль", .secret)]),
-        "http": TypeFields(main: server + [FormField("username", "Пользователь"), FormField("password", "Пароль", .secret)]),
-        "ssh": TypeFields(main: server + [FormField("user", "Пользователь"), FormField("password", "Пароль", .secret),
-                                          FormField("private_key", "Закрытый ключ", .secret)]),
-        "trusttunnel": TypeFields(main: server + [FormField("username", "Пользователь"), FormField("password", "Пароль", .secret),
-                                                  FormField("quic", "QUIC", .toggle), FormField("custom_sni", "Свой SNI")]),
-        "ikev2": TypeFields(main: server + [FormField("username", "Пользователь"), FormField("password", "Пароль", .secret),
-                                            FormField("psk", "Общий ключ (PSK)", .secret), FormField("local_id", "Локальный ID"),
-                                            FormField("remote_id", "Удалённый ID"), FormField("ca", "Сертификат CA (PEM)")]),
-        "l2tp": TypeFields(main: server + [FormField("username", "Пользователь"), FormField("password", "Пароль", .secret),
-                                           FormField("psk", "Общий ключ (PSK)", .secret)]),
-    ]
-
-    static let tlsTypes: Set<String> = ["vless", "vmess", "trojan", "hysteria2", "tuic", "anytls", "http", "trusttunnel"]
-    static let tlsFields = [
-        FormField("tls.enabled", "TLS", .toggle), FormField("tls.server_name", "SNI"),
-        FormField("tls.insecure", "Не проверять сертификат", .toggle),
-        FormField("tls.utls.fingerprint", "Отпечаток uTLS", .choice(["chrome", "firefox", "safari", "ios", "edge", "random"])),
-        FormField("tls.reality.public_key", "Reality: публичный ключ"), FormField("tls.reality.short_id", "Reality: short ID"),
-    ]
-
-    static let transportTypes: Set<String> = ["vless", "vmess", "trojan"]
-    static let transportFields = [
-        FormField("transport.type", "Тип", .choice(["ws", "grpc", "http", "httpupgrade", "quic"])),
-        FormField("transport.path", "Путь"), FormField("transport.host", "Host"),
-        FormField("transport.service_name", "gRPC service name"),
-    ]
 
     /// Starting points for a new profile, as RawlineMobile's "new profile" type list.
     static let templates: [(String, String)] = [
