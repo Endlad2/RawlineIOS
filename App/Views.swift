@@ -214,13 +214,17 @@ enum QRCodes {
 
 /// A server's link as a QR code to scan on another device (RawlineMobile's QR share).
 struct ServerQRView: View {
-    let profile: StoredProfile
+    let title: String
+    let link: String?
     @Environment(\.dismiss) private var dismiss
+
+    init(profile: StoredProfile) { title = profile.name; link = profile.link }
+    init(title: String, link: String) { self.title = title; self.link = link }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                if let link = profile.link, let image = QRCodes.make(link) {
+                if let link, let image = QRCodes.make(link) {
                     Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                         .padding().background(Color.white).cornerRadius(12).padding()
                     Text("Ссылка даёт полный доступ к серверу: показывайте код только своим устройствам.")
@@ -231,9 +235,10 @@ struct ServerQRView: View {
                 }
                 Spacer()
             }
-            .navigationTitle(profile.name)
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
         }
+        .presentationDetents([.medium, .large])
     }
 }

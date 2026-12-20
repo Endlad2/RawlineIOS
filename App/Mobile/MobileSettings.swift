@@ -328,16 +328,24 @@ struct MobileSubscriptionsView: View {
     @Environment(\.palette) private var palette
     @State private var adding = false
     @State private var url = ""
+    @State private var openSwipe: UUID?
+    @State private var qr: QRLink?
 
     var body: some View {
         MobileScreen {
             ScrollView {
                 VStack(spacing: 10) {
                     ForEach(store.db.subscriptions) { sub in
-                        NavigationLink { SubscriptionView(sub: sub).mobileForm() } label: {
-                            MobileMenuRow(symbol: "list.bullet.rectangle", title: "\(sub.name)", subtitle: subtitle(sub))
+                        SwipeRow(id: sub.id, open: $openSwipe,
+                                 leading: [SwipeAction(symbol: "arrow.triangle.2.circlepath", color: Color(red: 36 / 255, green: 171 / 255, blue: 85 / 255)) {
+                                     Task { await store.update(sub) }
+                                 }] + SubscriptionSwipe.leading(sub, store: store) { qr = $0 },
+                                 trailing: SubscriptionSwipe.trailing(sub, store: store)) {
+                            NavigationLink { SubscriptionView(sub: sub).mobileForm() } label: {
+                                MobileMenuRow(symbol: "list.bullet.rectangle", title: "\(sub.name)", subtitle: subtitle(sub))
+                            }
+                            .buttonStyle(PressScale())
                         }
-                        .buttonStyle(PressScale())
                         .contextMenu {
                             Button { Task { await store.update(sub) } } label: { Label("Обновить", systemImage: "arrow.triangle.2.circlepath") }
                             Button(role: .destructive) { store.removeSubscription(sub) } label: { Label("Удалить", systemImage: "trash") }
@@ -355,6 +363,7 @@ struct MobileSubscriptionsView: View {
         }
         .navigationTitle("Подписки")
         .toolbar(.visible, for: .navigationBar)
+        .sheet(item: $qr) { ServerQRView(title: $0.title, link: $0.link).mobileThemed() }
         .alert("Ссылка на подписку", isPresented: $adding) {
             TextField("https://…", text: $url).textInputAutocapitalization(.never)
             Button("Добавить") { let u = url; url = ""; Task { await store.importText(u) } }

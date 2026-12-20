@@ -37,6 +37,8 @@ struct MobileHomeView: View {
     @State private var importingFile = false
     @State private var sharing: ShareTarget?
     @State private var groupMenu = false
+    @State private var openGroupSwipe: UUID?
+    @State private var groupQR: QRLink?
     @State private var openSwipe: UUID?
     @State private var confirmDelete: StoredProfile?
 
@@ -55,36 +57,7 @@ struct MobileHomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             MobileScreen {
-                // RawlineMobile's MobileHomeLayout: the corner buttons, the group picker and the connect control
-                // stand above the list (scrolling with it or not) or at the bottom of the screen.
-                VStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        if !layout.scrolls("tiles") { tilesPart }
-                        if !layout.chipBottom, !layout.chipHidden, !layout.scrolls("chip") { chipPart }
-                        if !layout.controlBottom, !layout.scrolls("control") { controlPart }
-                    }
-                    .padding(.horizontal, 16)
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            if layout.scrolls("tiles") { tilesPart }
-                            if !layout.chipBottom, !layout.chipHidden, layout.scrolls("chip") { chipPart }
-                            if !layout.controlBottom, layout.scrolls("control") { controlPart }
-                            groupHeader
-                            rows
-                            diagnostics
-                            Spacer(minLength: 40)
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
-                    if layout.controlBottom || (layout.chipBottom && !layout.chipHidden) {
-                        VStack(spacing: 0) {
-                            if layout.controlBottom { controlPart }
-                            if layout.chipBottom, !layout.chipHidden { chipPart.padding(.bottom, 8) }
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                }
+                if wide { wideBody } else { narrowBody }
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { route in
@@ -133,6 +106,77 @@ struct MobileHomeView: View {
             } message: { Text(confirmDelete?.name ?? "") }
             .overlay(alignment: .bottom) { toast }
         }
+    }
+
+    // MARK: layouts
+
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    /// iPad at full width (either orientation) and phones on their side: the computer layout of Rawline and
+    /// RawlineMobile's landscape — the buttons and the connect control in a column on the left, the servers
+    /// at the full height on the right. iPad split view narrower than that keeps the phone layout.
+    private var wide: Bool { widthClass == .regular || heightClass == .compact }
+
+    private var narrowBody: some View {
+        // RawlineMobile's MobileHomeLayout: the corner buttons, the group picker and the connect control
+        // stand above the list (scrolling with it or not) or at the bottom of the screen.
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if !layout.scrolls("tiles") { tilesPart }
+                if !layout.chipBottom, !layout.chipHidden, !layout.scrolls("chip") { chipPart }
+                if !layout.controlBottom, !layout.scrolls("control") { controlPart }
+            }
+            .padding(.horizontal, 16)
+            ScrollView {
+                VStack(spacing: 0) {
+                    if layout.scrolls("tiles") { tilesPart }
+                    if !layout.chipBottom, !layout.chipHidden, layout.scrolls("chip") { chipPart }
+                    if !layout.controlBottom, layout.scrolls("control") { controlPart }
+                    groupHeader
+                    rows
+                    diagnostics
+                    Spacer(minLength: 40)
+                }
+                .padding(.horizontal, 16)
+            }
+            .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
+            if layout.controlBottom || (layout.chipBottom && !layout.chipHidden) {
+                VStack(spacing: 0) {
+                    if layout.controlBottom { controlPart }
+                    if layout.chipBottom, !layout.chipHidden { chipPart.padding(.bottom, 8) }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private var wideBody: some View {
+        HStack(alignment: .top, spacing: 16) {
+            GeometryReader { box in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        tilesPart
+                        if !layout.chipHidden { chipPart }
+                        Spacer(minLength: 20)
+                        controlPart
+                        diagnostics
+                        Spacer(minLength: 20)
+                    }
+                    .frame(minHeight: box.size.height)
+                }
+            }
+            .frame(width: heightClass == .compact ? 300 : 360)
+            ScrollView {
+                VStack(spacing: 0) {
+                    groupHeader
+                    rows
+                    Spacer(minLength: 40)
+                }
+            }
+            .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
+        }
+        .padding(.horizontal, 16)
     }
 
     // MARK: parts
@@ -218,7 +262,12 @@ struct MobileHomeView: View {
                     Text("Группы").font(.geologica(22, .bold)).padding(.horizontal, 6).padding(.top, 28).padding(.bottom, 6)
                     groupChoice(id: "", title: String(localized: "Список серверов"), count: store.db.profiles.filter { $0.group == nil }.count)
                     ForEach(store.db.subscriptions) { sub in
-                        groupChoice(id: sub.id.uuidString, title: sub.name, count: store.db.profiles.filter { $0.group == sub.id.uuidString }.count)
+                        // Swiped right: the ways to share it; left: delete (RawlineMobile's group picker).
+                        SwipeRow(id: sub.id, open: $openGroupSwipe,
+                                 leading: SubscriptionSwipe.leading(sub, store: store) { groupQR = $0 },
+                                 trailing: SubscriptionSwipe.trailing(sub, store: store) { if groupID == sub.id.uuidString { groupID = "" } }) {
+                            groupChoice(id: sub.id.uuidString, title: sub.name, count: store.db.profiles.filter { $0.group == sub.id.uuidString }.count)
+                        }
                     }
                     HStack(spacing: 12) {
                         Button { groupMenu = false; showingImport = true } label: {
@@ -237,6 +286,7 @@ struct MobileHomeView: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sheet(item: $groupQR) { ServerQRView(title: $0.title, link: $0.link).mobileThemed() }
     }
 
     private func groupChoice(id: String, title: String, count: Int) -> some View {
@@ -352,6 +402,19 @@ struct MobileHomeView: View {
                     }
                 }
                 .padding(.leading, 18)
+                .contentShape(Rectangle())
+                // RawlineMobile's MobileSubscriptionSwipe: a sideways swipe on the title moves to the next or
+                // previous subscription, a long press opens its settings, a tap the group picker.
+                .onTapGesture { groupMenu = true }
+                .onLongPressGesture { if let subscription { go(.subscription(subscription.id)) } }
+                .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+                    let dx = value.translation.width
+                    guard abs(dx) >= 40, abs(dx) > abs(value.translation.height) * 1.2 else { return }
+                    let ids = [""] + store.db.subscriptions.map(\.id.uuidString)
+                    guard let index = ids.firstIndex(of: groupID) else { return }
+                    let next = index + (dx < 0 ? 1 : -1)
+                    if ids.indices.contains(next) { withAnimation(.easeInOut(duration: 0.2)) { groupID = ids[next] } }
+                })
                 Spacer()
                 if layout.chipHidden {
                     // The group picker is off the screen: its two buttons sit with the list (as on Android).
@@ -476,13 +539,19 @@ struct MobileHomeView: View {
                     .font(.geologica(15)).foregroundStyle(palette.muted).padding(.top, 28)
             }
             ForEach(profiles) { profile in
-                SwipeRow(id: profile.id, open: $openSwipe, leading: [
-                    .init(symbol: "gauge.with.dots.needle.33percent", color: Color(red: 36 / 255, green: 171 / 255, blue: 85 / 255)) { testingServer = profile },
-                    .init(symbol: "globe", color: Color(red: 78 / 255, green: 110 / 255, blue: 171 / 255)) { store.ipTest(profile) },
-                    .init(symbol: "arrowshape.turn.up.right", color: Color(red: 60 / 255, green: 132 / 255, blue: 190 / 255)) { sharingQR = profile },
+                // RawlineMobile's server swipe: (automatic selection's state,) tests, IP and services, share; pin and delete.
+                SwipeRow(id: profile.id, open: $openSwipe, leading: (profile.type == "urltest" ? [
+                    SwipeAction(symbol: "chart.xyaxis.line", color: Color(red: 105 / 255, green: 93 / 255, blue: 176 / 255)) { go(.autoSelect) },
+                ] : []) + [
+                    SwipeAction(symbol: "gauge.with.dots.needle.33percent", color: Color(red: 36 / 255, green: 171 / 255, blue: 85 / 255)) { testingServer = profile },
+                    SwipeAction(symbol: "globe", color: Color(red: 78 / 255, green: 110 / 255, blue: 171 / 255)) { store.ipTest(profile) },
+                    SwipeAction(symbol: "arrowshape.turn.up.right", color: Color(red: 60 / 255, green: 132 / 255, blue: 190 / 255), choices: { shareChoices(profile) }),
                 ], trailing: [
-                    .init(symbol: "pin", color: Color(red: 201 / 255, green: 140 / 255, blue: 40 / 255)) { togglePin(profile) },
-                    .init(symbol: "trash", color: Color(red: 220 / 255, green: 66 / 255, blue: 61 / 255)) { confirmDelete = profile },
+                    SwipeAction(symbol: pinned.contains(profile.id.uuidString) ? "pin.slash" : "pin", color: Color(red: 201 / 255, green: 140 / 255, blue: 40 / 255)) { togglePin(profile) },
+                    // Deleted at once, as on Android: the swipe and the button are already two steps.
+                    SwipeAction(symbol: "trash", color: Color(red: 220 / 255, green: 66 / 255, blue: 61 / 255)) {
+                        if let i = store.db.profiles.firstIndex(of: profile) { store.delete(at: IndexSet(integer: i), in: store.db.profiles) }
+                    },
                 ]) {
                     ServerRow(profile: profile, selected: profile.id == store.selected?.id, latency: store.latency[profile.id],
                               exitInfo: store.exitInfo[profile.id], pinned: pinned.contains(profile.id.uuidString), testing: store.testing) {
@@ -494,6 +563,29 @@ struct MobileHomeView: View {
             }
         }
         .padding(.top, 10)
+    }
+
+    /// RawlineMobile's shareProfile: the link, its QR code and the JSON, in the swipe's place.
+    private func shareChoices(_ profile: StoredProfile) -> [SwipeAction] {
+        var list: [SwipeAction] = []
+        if let link = profile.link {
+            list.append(.choice("URL", "link") { copy(link) })
+            list.append(.choice(String(localized: "QR-код"), "qrcode") { sharingQR = profile })
+        }
+        list.append(.choice("JSON", "curlybraces") { copy(Self.pretty(profile.json)) })
+        return list
+    }
+
+    private func copy(_ value: String) {
+        UIPasteboard.general.string = value
+        store.message = String(localized: "Скопировано в буфер обмена")
+    }
+
+    static func pretty(_ json: String) -> String {
+        guard let data = json.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data),
+              let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: out, encoding: .utf8) else { return json }
+        return text
     }
 
     @ViewBuilder private func profileMenu(_ profile: StoredProfile) -> some View {
@@ -683,13 +775,34 @@ struct ServerRow: View {
 
 /// RawlineMobile's MobileSwipeTile: a row that slides to show round glass actions on either side; one open at a time,
 /// closing by itself after three seconds.
-struct SwipeRow<Content: View>: View {
-    struct Action: Identifiable {
-        let id = UUID()
-        let symbol: String
-        let color: Color
-        let run: () -> Void
+/// A swipe button: an action, or (share) a set of labelled choices that take the leading buttons' place,
+/// as RawlineMobile's MobileSwipeTile.showShareChoices.
+struct SwipeAction: Identifiable {
+    let id = UUID()
+    let symbol: String
+    let color: Color
+    var label: String?
+    var choices: (() -> [SwipeAction])?
+    var run: () -> Void = {}
+
+    init(symbol: String, color: Color, run: @escaping () -> Void) {
+        self.symbol = symbol; self.color = color; self.run = run
     }
+
+    init(symbol: String, color: Color, choices: @escaping () -> [SwipeAction]) {
+        self.symbol = symbol; self.color = color; self.choices = choices
+    }
+
+    /// One way to share: an icon over a short label on the purple of the Android choices.
+    static func choice(_ label: String, _ symbol: String, run: @escaping () -> Void) -> SwipeAction {
+        var action = SwipeAction(symbol: symbol, color: Color(red: 105 / 255, green: 93 / 255, blue: 176 / 255), run: run)
+        action.label = label
+        return action
+    }
+}
+
+struct SwipeRow<Content: View>: View {
+    typealias Action = SwipeAction
 
     @Environment(\.palette) private var palette
     let id: UUID
@@ -698,12 +811,17 @@ struct SwipeRow<Content: View>: View {
     let trailing: [Action]
     @ViewBuilder let content: () -> Content
     @State private var offset: CGFloat = 0
+    @State private var choices: [Action]?
     @GestureState private var drag: CGFloat = 0
 
     private let button: CGFloat = 62
+    /// RawlineMobile's settle: 280 ms on PathInterpolator(.2, 0, .15, 1).
+    private let settle = Animation.timingCurve(0.2, 0, 0.15, 1, duration: 0.28)
 
-    private var leftWidth: CGFloat { CGFloat(leading.count) * (button + 6) }
-    private var rightWidth: CGFloat { CGFloat(trailing.count) * (button + 6) }
+    private var shownLeading: [Action] { choices ?? leading }
+    private func width(_ actions: [Action]) -> CGFloat { CGFloat(actions.count) * (button + 6) }
+    private var leftWidth: CGFloat { width(shownLeading) }
+    private var rightWidth: CGFloat { width(trailing) }
 
     /// The row's position: within the action buttons' width, with a short rubber band past it.
     private var x: CGFloat {
@@ -716,8 +834,8 @@ struct SwipeRow<Content: View>: View {
     var body: some View {
         ZStack {
             // Each side's buttons show only in the strip the row uncovers: the row's glass is translucent.
-            if !leading.isEmpty {
-                HStack(spacing: 6) { ForEach(leading) { action in actionButton(action) } }
+            if !shownLeading.isEmpty {
+                HStack(spacing: 6) { ForEach(shownLeading) { action in actionButton(action) } }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .opacity(x > 0 ? min(1, x / leftWidth) : 0)
                     .mask(alignment: .leading) { Rectangle().frame(width: max(0, x)) }
@@ -734,36 +852,58 @@ struct SwipeRow<Content: View>: View {
                     .updating($drag) { value, state, _ in
                         guard abs(value.translation.width) > abs(value.translation.height) else { return }
                         var t = value.translation.width
-                        if leading.isEmpty, offset + t > 0 { t = -offset }
+                        if shownLeading.isEmpty, offset + t > 0 { t = -offset }
                         if trailing.isEmpty, offset + t < 0 { t = -offset }
                         state = t
                     }
                     .onEnded { value in
                         let total = offset + value.translation.width
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                            if total > leftWidth / 2, !leading.isEmpty { offset = leftWidth; open = id }
-                            else if total < -rightWidth / 2, !trailing.isEmpty { offset = -rightWidth; open = id }
-                            else { offset = 0 }
+                        withAnimation(settle) {
+                            if total > leftWidth * 0.35, !shownLeading.isEmpty { offset = leftWidth; open = id }
+                            else if total < -rightWidth * 0.4, !trailing.isEmpty { offset = -rightWidth; open = id }
+                            else { close() }
                         }
                     })
         }
-        .onChange(of: open) { now in if now != id, offset != 0 { withAnimation { offset = 0 } } }
+        .onChange(of: open) { now in if now != id, offset != 0 { withAnimation(settle) { close() } } }
+        // The buttons close by themselves after 3 s, the share choices wait for a pick (as on Android).
         .task(id: offset) {
-            guard offset != 0 else { return }
+            guard offset != 0, choices == nil else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            withAnimation { offset = 0 }
+            guard !Task.isCancelled, choices == nil else { return }
+            withAnimation(settle) { close() }
         }
     }
 
-    private func actionButton(_ action: Action) -> some View {
+    private func close() {
+        offset = 0
+        choices = nil
+    }
+
+    @ViewBuilder private func actionButton(_ action: Action) -> some View {
         Button {
-            withAnimation { offset = 0 }
-            action.run()
+            if let next = action.choices {
+                let list = next()
+                withAnimation(settle) { choices = list; offset = width(list) }
+            } else {
+                withAnimation(settle) { close() }
+                action.run()
+            }
         } label: {
-            Image(systemName: action.symbol).font(.system(size: 22)).foregroundStyle(action.color)
+            if let label = action.label {
+                VStack(spacing: 4) {
+                    Image(systemName: action.symbol).font(.system(size: 19))
+                    Text(label).font(.geologica(10)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .foregroundStyle(palette.text)
                 .frame(width: button, height: 52).glass(26, tint: action.color)
+            } else {
+                Image(systemName: action.symbol).font(.system(size: 22)).foregroundStyle(action.color)
+                    .frame(width: button, height: 52).glass(26, tint: action.color)
+            }
         }
         .buttonStyle(PressScale())
+        .accessibilityLabel(action.label ?? "")
     }
 }
 
@@ -855,5 +995,47 @@ struct FlagBadge: View {
             .frame(width: side, height: side)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// A link to show as a QR code (a subscription's address).
+struct QRLink: Identifiable {
+    let id = UUID()
+    let title: String
+    let link: String
+}
+
+/// RawlineMobile's shareGroup and the subscription swipe's actions, shared by the group sheet and the
+/// subscriptions screen.
+@MainActor
+enum SubscriptionSwipe {
+    static let shareColor = Color(red: 60 / 255, green: 132 / 255, blue: 190 / 255)
+    static let deleteColor = Color(red: 220 / 255, green: 66 / 255, blue: 61 / 255)
+
+    static func share(_ sub: Subscription, store: ProfileStore, qr: @escaping (QRLink) -> Void) -> [SwipeAction] {
+        func copy(_ value: String) {
+            UIPasteboard.general.string = value
+            store.message = String(localized: "Скопировано в буфер обмена")
+        }
+        let members = { store.db.profiles.filter { $0.group == sub.id.uuidString } }
+        var list: [SwipeAction] = []
+        if !sub.url.isEmpty {
+            list.append(.choice("URL", "link") { copy(sub.url) })
+            list.append(.choice(String(localized: "QR-код"), "qrcode") { qr(QRLink(title: sub.name, link: sub.url)) })
+        }
+        list.append(.choice(String(localized: "Профили"), "doc.on.doc") { copy(members().compactMap(\.link).joined(separator: "\n")) })
+        list.append(.choice("JSON", "curlybraces") { copy("[" + members().map(\.json).joined(separator: ",") + "]") })
+        return list
+    }
+
+    static func leading(_ sub: Subscription, store: ProfileStore, qr: @escaping (QRLink) -> Void) -> [SwipeAction] {
+        [SwipeAction(symbol: "doc.on.doc", color: shareColor, choices: { share(sub, store: store, qr: qr) })]
+    }
+
+    static func trailing(_ sub: Subscription, store: ProfileStore, removed: @escaping () -> Void = {}) -> [SwipeAction] {
+        [SwipeAction(symbol: "trash", color: deleteColor) {
+            store.removeSubscription(sub)
+            removed()
+        }]
     }
 }
