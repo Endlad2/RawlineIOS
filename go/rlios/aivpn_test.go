@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // socksDial: CONNECT through a SOCKS5 server with user/password, by hand.
@@ -98,5 +99,48 @@ func TestServeSOCKS(t *testing.T) {
 			t.Fatalf("%q %v", buf, err)
 		}
 		c.Close()
+	}
+}
+
+func TestServeSOCKSUDP(t *testing.T) {
+	echo, _ := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	defer echo.Close()
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, from, err := echo.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			_, _ = echo.WriteToUDP(buf[:n], from)
+		}
+	}()
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var d net.Dialer
+	go serveSOCKS(ctx, l, "u", "p", d.DialContext)
+	c, _ := net.Dial("tcp", l.Addr().String())
+	defer c.Close()
+	msg := []byte{5, 1, 2, 1, 1, 'u', 1, 'p', 5, 3, 0, 1, 0, 0, 0, 0, 0, 0}
+	_, _ = c.Write(msg)
+	reply := make([]byte, 2+2+10)
+	if _, err := io.ReadFull(c, reply); err != nil || reply[3] != 0 || reply[5] != 0 || reply[7] != 1 {
+		t.Fatalf("%v %v", reply, err)
+	}
+	relay := &net.UDPAddr{IP: net.IP(reply[8:12]), Port: int(reply[12])<<8 | int(reply[13])}
+	u, _ := net.DialUDP("udp", nil, relay)
+	defer u.Close()
+	port := echo.LocalAddr().(*net.UDPAddr).Port
+	header := []byte{0, 0, 0, 1, 127, 0, 0, 1, byte(port >> 8), byte(port)}
+	_, _ = u.Write(append(append([]byte(nil), header...), "ping"...))
+	_ = u.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 2048)
+	n, err := u.Read(buf)
+	if err != nil || string(buf[:n]) != string(header)+"ping" {
+		t.Fatalf("%q %v", buf[:n], err)
+	}
+	if _, _, _, ok := socksUDPHeader([]byte{0, 0, 1, 1, 1, 2, 3, 4, 0, 53}); ok {
+		t.Fatal("fragment accepted")
 	}
 }

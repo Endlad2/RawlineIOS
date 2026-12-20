@@ -3,6 +3,7 @@
 package rlios
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -52,7 +53,7 @@ func probeRequest(profilesJSON, settingsJSON string, skip func(int, string)) (*m
 			request.AddOutboundTag(ProbeTag(i))
 		}
 	}
-	stop, err := startProbeCarriers(run.Carriers)
+	stop, err := startProbeCarriers(context.Background(), run.Carriers)
 	if err != nil {
 		return nil, nil, err
 	}

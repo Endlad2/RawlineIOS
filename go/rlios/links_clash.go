@@ -195,7 +195,7 @@ func clashLink(p map[string]any) (string, error) {
 		if clashBool(p, "udp-over-tcp") {
 			q.Set("uot", "1")
 		}
-		return "ss://" + cred + "@" + host + "?" + q.Encode() + frag, nil
+		return "ss://" + cred + "@" + host + "?" + queryString(q) + frag, nil
 	case "vmess":
 		v := map[string]any{"v": "2", "ps": clashString(p, "name"), "add": strings.Trim(server, "[]"), "port": port,
 			"id": clashString(p, "uuid"), "aid": clashString(p, "alterId"), "scy": firstNonEmpty(clashString(p, "cipher"), "auto"),
@@ -214,12 +214,12 @@ func clashLink(p map[string]any) (string, error) {
 		if flow := clashString(p, "flow"); flow != "" {
 			q.Set("flow", flow)
 		}
-		return "vless://" + user(clashString(p, "uuid")) + "@" + host + "?" + q.Encode() + frag, nil
+		return "vless://" + user(clashString(p, "uuid")) + "@" + host + "?" + queryString(q) + frag, nil
 	case "trojan":
 		if q.Get("security") == "" {
 			q.Set("security", "tls")
 		}
-		return "trojan://" + user(clashString(p, "password")) + "@" + host + "?" + q.Encode() + frag, nil
+		return "trojan://" + user(clashString(p, "password")) + "@" + host + "?" + queryString(q) + frag, nil
 	case "hysteria2", "hy2":
 		if obfs := clashString(p, "obfs"); obfs != "" {
 			q.Set("obfs", obfs)
@@ -228,13 +228,13 @@ func clashLink(p map[string]any) (string, error) {
 		if ports := clashString(p, "ports"); ports != "" && !strings.Contains(ports, ",") {
 			host = net.JoinHostPort(strings.Trim(server, "[]"), ports)
 		}
-		return "hysteria2://" + user(clashString(p, "password", "auth")) + "@" + host + "/?" + q.Encode() + frag, nil
+		return "hysteria2://" + user(clashString(p, "password", "auth")) + "@" + host + "/?" + queryString(q) + frag, nil
 	case "tuic":
 		q.Set("congestion_control", firstNonEmpty(clashString(p, "congestion-controller"), "bbr"))
 		if m := clashString(p, "udp-relay-mode"); m != "" {
 			q.Set("udp_relay_mode", m)
 		}
-		return "tuic://" + url.UserPassword(clashString(p, "uuid"), clashString(p, "password")).String() + "@" + host + "?" + q.Encode() + frag, nil
+		return "tuic://" + url.UserPassword(clashString(p, "uuid"), clashString(p, "password")).String() + "@" + host + "?" + queryString(q) + frag, nil
 	case "socks5", "http":
 		scheme := typ
 		if typ == "http" && tls {
@@ -246,7 +246,7 @@ func clashLink(p map[string]any) (string, error) {
 		}
 		return scheme + "://" + auth + host + frag, nil
 	case "anytls":
-		return "anytls://" + user(clashString(p, "password")) + "@" + host + "?" + q.Encode() + frag, nil
+		return "anytls://" + user(clashString(p, "password")) + "@" + host + "?" + queryString(q) + frag, nil
 	case "wireguard":
 		wq := url.Values{}
 		wq.Set("publickey", clashString(p, "public-key"))
@@ -273,7 +273,7 @@ func clashLink(p map[string]any) (string, error) {
 				wq.Set(k, fmt.Sprint(v))
 			}
 		}
-		return scheme + "://" + url.QueryEscape(clashString(p, "private-key")) + "@" + host + "?" + wq.Encode() + frag, nil
+		return scheme + "://" + url.QueryEscape(clashString(p, "private-key")) + "@" + host + "?" + queryString(wq) + frag, nil
 	case "ssr":
 		b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 		body := strings.Join([]string{strings.Trim(server, "[]"), port, clashString(p, "protocol"), clashString(p, "cipher"),
@@ -289,7 +289,7 @@ func clashLink(p map[string]any) (string, error) {
 			sq.Set("obfs", m)
 			sq.Set("obfs-host", clashString(obfs, "host"))
 		}
-		return "snell://" + user(clashString(p, "psk")) + "@" + host + "?" + sq.Encode() + frag, nil
+		return "snell://" + user(clashString(p, "psk")) + "@" + host + "?" + queryString(sq) + frag, nil
 	case "ssh":
 		return "ssh://" + url.UserPassword(clashString(p, "username"), clashString(p, "password")).String() + "@" + host + frag, nil
 	}
@@ -349,3 +349,6 @@ func clashTransport(p map[string]any, q url.Values) {
 		q.Set("type", network)
 	}
 }
+
+// queryString is q.Encode() with spaces as %20: parseURL reads '+' as a literal plus (base64 keys).
+func queryString(q url.Values) string { return strings.ReplaceAll(q.Encode(), "+", "%20") }

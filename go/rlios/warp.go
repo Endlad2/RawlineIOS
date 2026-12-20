@@ -39,7 +39,7 @@ func WarpProfile(mode string, id WarpIdentity) (Profile, error) {
 	switch mode {
 	case "masque":
 		q.Set("network", "h3")
-		link = "masque://" + url.QueryEscape(id.PrivateKey) + "@" + warpHostPort(id.Endpoint, 443) + "?" + q.Encode() + "#WARP%20MASQUE"
+		link = "masque://" + url.QueryEscape(id.PrivateKey) + "@" + warpHostPort(id.Endpoint, 443) + "?" + queryString(q) + "#WARP%20MASQUE"
 	case "wireguard", "", "amnezia":
 		if mode == "amnezia" {
 			// WarpHop.outbound: Cloudflare expects the standard WireGuard headers (H1-H4 1..4), junk 4×40-70.
@@ -61,7 +61,7 @@ func WarpProfile(mode string, id WarpIdentity) (Profile, error) {
 		if mode == "amnezia" {
 			name = "#WARP%20AmneziaWG"
 		}
-		link = "wireguard://" + url.QueryEscape(id.PrivateKey) + "@" + warpHostPort(id.Endpoint, 2408) + "?" + strings.ReplaceAll(q.Encode(), "+", "%20") + name
+		link = "wireguard://" + url.QueryEscape(id.PrivateKey) + "@" + warpHostPort(id.Endpoint, 2408) + "?" + queryString(q) + name
 	default:
 		return Profile{}, errors.New("unknown WARP mode " + mode)
 	}

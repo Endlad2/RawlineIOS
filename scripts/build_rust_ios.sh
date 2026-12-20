@@ -12,7 +12,10 @@ LIB=${1:?csqtt, csqtt-compat, csqttr or slipstream}
 OUT=${2:?output folder}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TOOLCHAIN=1.97.1
-RAWLINE_PIN=b3c41af93e74cb7fc1689730e624f44ae1555e68
+# Rawline's script/ at the qWDTT commit (core.properties QWDTT_REF): its prepare_csqtt*.py add VK Teams TURN
+# from the bridge (csqtt_turn_account.py), which the qWDTT of that commit serves.
+RAWLINE_PIN=$(sed -n 's/^QWDTT_REF=//p' "$(cd "$(dirname "$0")/.." && pwd)/core.properties" | tr -d '\r[:space:]')
+test -n "$RAWLINE_PIN"
 WORK=$(mktemp -d "${RUNNER_TEMP:-/tmp}/rlrust.XXXXXX")
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 # Host tools some C dependencies build first (LuaJIT's buildvm for CSQTTR) ask for it.

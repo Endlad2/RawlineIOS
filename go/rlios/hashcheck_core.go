@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"RawlineCore/carriers/qwdtt"
 )
@@ -58,8 +59,11 @@ func CheckHashes(hashesCSV string, cb HashCheckCallback) {
 		}
 		runErr := <-done
 		hashCheck.Lock()
-		hashCheck.stop = nil
+		if hashCheck.stop == stdinW {
+			hashCheck.stop = nil
+		}
 		hashCheck.Unlock()
+		_ = stdinW.Close()
 		if runErr != nil {
 			cb.OnDone("проверка прервана")
 			return
@@ -71,11 +75,24 @@ func CheckHashes(hashesCSV string, cb HashCheckCallback) {
 // StopHashCheck ends a running check.
 func StopHashCheck() {
 	hashCheck.Lock()
-	defer hashCheck.Unlock()
-	if hashCheck.stop != nil {
-		_, _ = io.WriteString(hashCheck.stop, "STOP\n")
-		_ = hashCheck.stop.Close()
+	stop := hashCheck.stop
+	hashCheck.Unlock()
+	if stop == nil {
+		return
 	}
+	// An io.Pipe write waits for a reader: a check that no longer reads its input must not hold the stop.
+	go func() {
+		wrote := make(chan struct{})
+		go func() {
+			_, _ = io.WriteString(stop, "STOP\n")
+			close(wrote)
+		}()
+		select {
+		case <-wrote:
+		case <-time.After(2 * time.Second):
+		}
+		_ = stop.Close()
+	}()
 }
 
 // CheckProfileHashes checks the VK hashes of a qWDTT, WDTT Plus or CSQTT profile (CSQTT with its own client).

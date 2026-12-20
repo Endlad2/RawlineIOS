@@ -84,9 +84,28 @@ func fullConfigRun(p Profile, settings Settings) (RunConfig, error) {
 	}
 	route["auto_detect_interface"] = true
 	if _, ok := route["default_domain_resolver"]; !ok {
-		if s, ok := dns["servers"].([]any)[0].(map[string]any); ok && str(s["tag"]) != "" {
-			route["default_domain_resolver"] = map[string]any{"server": s["tag"]}
+		// Outbound hostnames (the proxy's own server) resolve directly: a server that goes through a
+		// proxy or a fake-ip one would loop. The config's own direct server, else the system resolver.
+		resolver := ""
+		servers, _ := dns["servers"].([]any)
+		for _, item := range servers {
+			s, _ := item.(map[string]any)
+			typ := str(s["type"])
+			if typ == "" && s != nil && str(s["address"]) != "" && str(s["address"]) != "fakeip" {
+				typ = "legacy" // the pre-1.12 form, address only
+			}
+			if s != nil && str(s["tag"]) != "" && str(s["detour"]) == "" && typ != "fakeip" && typ != "" {
+				resolver = str(s["tag"])
+				if typ == "local" {
+					break
+				}
+			}
 		}
+		if resolver == "" {
+			resolver = "rl-local"
+			dns["servers"] = append(servers, map[string]any{"type": "local", "tag": resolver})
+		}
+		route["default_domain_resolver"] = map[string]any{"server": resolver}
 	}
 	core["route"] = route
 	// Ports and files: services and certificate providers listen; log output, the cache file and the

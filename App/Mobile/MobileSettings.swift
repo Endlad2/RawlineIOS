@@ -293,7 +293,7 @@ struct BackupSettingsView: View {
         }
         .mobileForm()
         .navigationTitle("Резервное копирование")
-        .sheet(item: $sharing) { ShareSheet(url: $0.url) }
+        .shareSheet($sharing)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .json], allowsMultipleSelection: false) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
             let scoped = url.startAccessingSecurityScopedResource()

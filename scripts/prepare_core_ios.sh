@@ -37,8 +37,22 @@ PATCHES="$ROOT/third_party/rawlinemobile/scripts"
 # RawlineCore's own versions stay). go.sum is filled for iOS and for the Linux checks in CI.
 CARRIERS="$ROOT/third_party/rawlinemobile/carriers"
 rm -f "$CORE/carriers/packages.txt"
-"$PY" "$ROOT/go/patches/patch_qwdtt_ios.py" "$RAWLINE" "$CORE"
-"$PY" "$ROOT/go/patches/merge_gomod.py" "$RAWLINE/qwdtt/go.mod" "$CORE"
+fetch_upstream() { # <dir> <url> <commit>
+  if [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$3" ]; then
+    rm -rf "$1"
+    git init -q "$1"
+    git -C "$1" fetch -q --depth=1 "$2" "$3"
+    git -C "$1" checkout -q --detach FETCH_HEAD
+  fi
+  test "$(git -C "$1" rev-parse HEAD)" = "$3"
+}
+# qWDTT from the Rawline commit RawlineMobile builds its carriers from (THRONE_CORE_REF, scripts/
+# build_carrier_clients.sh): VK Teams for CSQTT and FreeTurn and the TURN helper that serves it.
+QWDTT_REF=$(sed -n 's/^QWDTT_REF=//p' "$ROOT/core.properties" | tr -d '\r[:space:]')
+fetch_upstream "$RAWLINE/.rlios-src/rawline-qwdtt" https://github.com/ttrroyy/Rawline.git "$QWDTT_REF"
+QWDTT_SRC="$RAWLINE/.rlios-src/rawline-qwdtt"
+"$PY" "$ROOT/go/patches/patch_qwdtt_ios.py" "$QWDTT_SRC" "$CORE"
+"$PY" "$ROOT/go/patches/merge_gomod.py" "$QWDTT_SRC/qwdtt/go.mod" "$CORE"
 "$PY" "$ROOT/go/patches/patch_carriers_ios.py" "$CARRIERS" "$CORE"
 "$PY" "$ROOT/go/patches/merge_gomod.py" "$CARRIERS/sstp/go.mod" "$CORE"
 # FreeTurn: free-turn-proxy at the commit RawlineMobile's scripts/build_freeturn.sh pins.
@@ -54,16 +68,8 @@ test "$(git -C "$FT_SRC" rev-parse HEAD)" = "$FREETURN"
 "$PY" "$ROOT/go/patches/patch_freeturn_ios.py" "$FT_SRC" "$CARRIERS" "$CORE"
 "$PY" "$ROOT/go/patches/merge_gomod.py" "$FT_SRC/go.mod" "$CORE"
 # The other transports RawlineMobile builds from an upstream checkout plus its own client, at the
-# commits its scripts/build_olcrtc.sh, build_carrier_clients.sh and build_dns_engines.sh pin.
-fetch_upstream() { # <dir> <url> <commit>
-  if [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$3" ]; then
-    rm -rf "$1"
-    git init -q "$1"
-    git -C "$1" fetch -q --depth=1 "$2" "$3"
-    git -C "$1" checkout -q --detach FETCH_HEAD
-  fi
-  test "$(git -C "$1" rev-parse HEAD)" = "$3"
-}
+# commits its scripts/build_olcrtc.sh, build_carrier_clients.sh and build_dns_engines.sh pin
+# (fetch_upstream is defined above, with qWDTT).
 # MRTT's go_client takes Rawline's own launch from script/prepare_mrtt.py of the Rawline commit
 # RawlineMobile's scripts/build_mrtt.sh pins.
 fetch_upstream "$RAWLINE/.rlios-src/rawline-mrtt" https://github.com/ttrroyy/Rawline.git 933e8d5f9f84fe69998c8cdf68415ae29be44a94

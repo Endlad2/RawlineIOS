@@ -193,20 +193,29 @@ func (t *Tunnel) startCarriers(specs []CarrierSpec) error {
 }
 
 func (t *Tunnel) launchCarrier(r *runningCarrier) error {
-	c, err := newCarrier(r.spec.Kind)
+	c, health, err := t.newCarrier(r.spec)
 	if err != nil {
-		return err
-	}
-	health := newTransportHealth(r.spec.Kind, nil)
-	kind := r.spec.Kind
-	if err := c.Start(context.Background(), r.spec, func(line string) {
-		health.accept(line)
-		t.carrierLine(kind, line)
-	}); err != nil {
 		return err
 	}
 	r.carrier, r.health = c, health
 	return nil
+}
+
+// newCarrier starts a native transport for spec, with its health fed by its output lines.
+func (t *Tunnel) newCarrier(spec CarrierSpec) (Carrier, *transportHealth, error) {
+	c, err := newCarrier(spec.Kind)
+	if err != nil {
+		return nil, nil, err
+	}
+	health := newTransportHealth(spec.Kind, nil)
+	kind := spec.Kind
+	if err := c.Start(context.Background(), spec, func(line string) {
+		health.accept(line)
+		t.carrierLine(kind, line)
+	}); err != nil {
+		return nil, nil, err
+	}
+	return c, health, nil
 }
 
 // watch is the native transports' watchdog: every 5 s a transport that lost its connection is restarted on
@@ -234,6 +243,14 @@ func (t *Tunnel) watch(stop chan struct{}) {
 		t.ifaceAccess.Lock()
 		captchaWaiting := t.captcha != ""
 		t.ifaceAccess.Unlock()
+		// Decide under the lock; close and restart outside it (a transport may take 5 s to stop), so the
+		// app's status and captcha calls, sleep and stop do not wait on the watchdog.
+		type action struct {
+			r       *runningCarrier
+			old     Carrier
+			restart bool
+		}
+		var actions []action
 		t.access.Lock()
 		if t.watchdog != stop {
 			t.access.Unlock()
@@ -245,13 +262,13 @@ func (t *Tunnel) watch(stop chan struct{}) {
 			}
 			if reason := r.health.failure(); reason != "" {
 				r.failure = reason
-				_ = r.carrier.Close()
+				actions = append(actions, action{r: r, old: r.carrier})
 				t.host.WriteLog(3, r.spec.Kind+": "+reason)
 				continue
 			}
 			if r.health.wrongPassword(captchaWaiting) {
 				r.failure = "неверный пароль сервера"
-				_ = r.carrier.Close()
+				actions = append(actions, action{r: r, old: r.carrier})
 				t.host.WriteLog(3, r.spec.Kind+": the server does not accept the password; the transport is stopped")
 				continue
 			}
@@ -259,18 +276,38 @@ func (t *Tunnel) watch(stop chan struct{}) {
 				continue
 			}
 			t.host.WriteLog(2, r.spec.Kind+": connection lost, restarting the transport")
-			_ = r.carrier.Close()
 			r.restarts++
 			if r.spec.Kind == "qwdtt" && r.health.unavailableCallSeen() {
 				// The call behind the first hash is gone: start from the next one (NativeSessionPolicy.rotatedHashes).
 				rotateHashes(r.spec.Config, 1)
 			}
-			if err := t.launchCarrier(r); err != nil {
-				t.host.WriteLog(3, r.spec.Kind+": restart failed: "+err.Error())
-			}
+			actions = append(actions, action{r: r, old: r.carrier, restart: true})
 			next[r] = time.Now().Add(min(time.Duration(r.restarts)*15*time.Second, 2*time.Minute))
 		}
 		t.access.Unlock()
+		for _, a := range actions {
+			if a.old != nil {
+				_ = a.old.Close()
+			}
+			if !a.restart {
+				continue
+			}
+			c, health, err := t.newCarrier(a.r.spec)
+			if err != nil {
+				t.host.WriteLog(3, a.r.spec.Kind+": restart failed: "+err.Error())
+				continue
+			}
+			t.access.Lock()
+			current := t.watchdog == stop && a.r.carrier == a.old
+			if current {
+				a.r.carrier, a.r.health = c, health
+			}
+			t.access.Unlock()
+			if !current {
+				// The tunnel stopped (or the transport was replaced) while this one started.
+				_ = c.Close()
+			}
+		}
 	}
 }
 

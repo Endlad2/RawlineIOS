@@ -116,7 +116,7 @@ struct LogView: View {
             }
         }
         .tint(palette.accent)
-        .sheet(item: $sharing) { ShareSheet(url: $0.url) }
+        .shareSheet($sharing)
         .sheet(isPresented: $searching) {
             LogSearchSheet(query: query, regex: useRegex, problems: problemsOnly) { text, regex, problems in
                 query = text; useRegex = regex; problemsOnly = problems

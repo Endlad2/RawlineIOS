@@ -4,7 +4,7 @@ import UserNotifications
 
 @main
 struct RawlineApp: App {
-    @StateObject private var store = ProfileStore()
+    @StateObject private var store = ProfileStore.shared
     @StateObject private var vpn = VPNController()
     @Environment(\.scenePhase) private var scenePhase
 

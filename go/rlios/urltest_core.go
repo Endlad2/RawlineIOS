@@ -23,7 +23,7 @@ type URLTestCallback interface {
 
 // URLTest measures every profile of profilesJSON (a JSON array of Profile) in the app process, as
 // RawlineMobile's UrlTestRunner: the plain profiles in one probe box that the core runs testConcurrent
-// at a time, and every native transport on its own (at most maxParallelProbes at once, each with the
+// at a time, and every native transport on its own (maxParallelProbes at once, each with the
 // relay timeout), so a slow TURN or VK start never holds the plain servers back. A lone plain profile
 // gets one retry after a transient failure. Results land as they come; OnDone is called once.
 func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callback URLTestCallback) error {
@@ -85,7 +85,8 @@ func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callba
 }
 
 const (
-	// RawlineMobile's defaults: test_concurrent 32, relay_test_timeout_ms 10000, MAX_PARALLEL_PROBES 3.
+	// RawlineMobile's defaults: test_concurrent 32, relay_test_timeout_ms 10000, MAX_PARALLEL_PROBES 3
+	// (the transports' starts take turns: programLaunch).
 	testConcurrent     = 32
 	relayTestTimeoutMs = 10000
 	maxParallelProbes  = 3
@@ -154,17 +155,20 @@ func runURLGroup(profiles []Profile, indices []int, settings Settings, native bo
 				request.AddOutboundTag(ProbeTag(j))
 			}
 		}
-		stop, err := startProbeCarriers(run.Carriers)
+		stop, err := startProbeCarriers(probeContext(), run.Carriers)
 		if err != nil {
 			fail(err)
 			return
 		}
 		done := make(chan struct{})
+		var once sync.Once
 		adapter := &urlTestAdapter{emit: emit, done: func() {
-			if stop != nil {
-				stop()
-			}
-			close(done)
+			once.Do(func() {
+				if stop != nil {
+					stop()
+				}
+				close(done)
+			})
 		}}
 		if err := mobile.StartURLTest(nil, nil, request, adapter); err != nil {
 			if stop != nil {
@@ -199,7 +203,7 @@ func retryURLFailure(reason string) bool {
 
 // startProbeCarriers starts the native transports of a probe set in the app process (the app is not
 // bound by the extension's memory budget); the returned stop closes them.
-func startProbeCarriers(specs []CarrierSpec) (func(), error) {
+func startProbeCarriers(ctx context.Context, specs []CarrierSpec) (func(), error) {
 	if len(specs) == 0 {
 		return nil, nil
 	}
@@ -215,7 +219,8 @@ func startProbeCarriers(specs []CarrierSpec) (func(), error) {
 			stop()
 			return nil, err
 		}
-		if err := c.Start(context.Background(), spec, func(string) {}); err != nil {
+		if err := c.Start(ctx, spec, func(string) {}); err != nil {
+			_ = c.Close()
 			stop()
 			return nil, err
 		}
@@ -227,7 +232,29 @@ func startProbeCarriers(specs []CarrierSpec) (func(), error) {
 // StopURLTests cancels running tests (their OnDone still fires).
 func StopURLTests() {
 	urlTestGeneration.Add(1)
+	probes.Lock()
+	if probes.cancel != nil {
+		probes.cancel()
+	}
+	probes.ctx, probes.cancel = nil, nil
+	probes.Unlock()
 	mobile.StopTests()
+}
+
+// probes is the context native transports of tests start under; a stop cancels their start.
+var probes struct {
+	sync.Mutex
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func probeContext() context.Context {
+	probes.Lock()
+	defer probes.Unlock()
+	if probes.ctx == nil {
+		probes.ctx, probes.cancel = context.WithCancel(context.Background())
+	}
+	return probes.ctx
 }
 
 type urlTestAdapter struct {
@@ -297,7 +324,7 @@ func IPTest(profilesJSON, settingsJSON string, callback IPTestCallback) error {
 			request.AddOutboundTag(ProbeTag(i))
 		}
 	}
-	stop, err := startProbeCarriers(run.Carriers)
+	stop, err := startProbeCarriers(probeContext(), run.Carriers)
 	if err != nil {
 		return err
 	}

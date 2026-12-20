@@ -327,6 +327,9 @@ var slipstreamRunning sync.Mutex
 
 func slipstreamLibrary() (unsafe.Pointer, unsafe.Pointer, error) {
 	const name = "RlSlipstream"
+	// dlerror is per thread: keep dlopen and dlerror on one.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	var paths []string
 	if exe, err := os.Executable(); err == nil {
 		paths = append(paths, filepath.Join(filepath.Dir(exe), "..", "..", "Frameworks", name+".framework", name),

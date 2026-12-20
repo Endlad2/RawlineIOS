@@ -7,7 +7,16 @@ import UserNotifications
 /// Runs RawlineCore (sing-box + Xray, and stage by stage the Rawline native transports, all linked
 /// in-process: an extension cannot start child processes) for the config the app wrote.
 final class PacketTunnelProvider: NEPacketTunnelProvider {
-    private var tunnel: RliosTunnel?
+    /// Read from NetworkExtension's queue, the path and captcha queues and the start/stop workers:
+    /// always through `state`.
+    private let state = NSLock()
+    private var currentTunnel: RliosTunnel?
+    private var stopping = false
+    private var tunnel: RliosTunnel? {
+        state.lock()
+        defer { state.unlock() }
+        return currentTunnel
+    }
     private var pathMonitor: NWPathMonitor?
     /// The last network the core was told of (see startPathMonitor); touched only on the path queue.
     private var lastPathIdentity: String?
@@ -36,21 +45,40 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                           false, &error) else {
             throw error ?? TunnelError("core setup failed")
         }
-        self.tunnel = tunnel
+        state.lock()
+        guard !stopping else {
+            state.unlock()
+            throw TunnelError("stopped while starting")
+        }
+        currentTunnel = tunnel
+        state.unlock()
+        // Before the core starts: it reads the default interface while it sets up.
         startPathMonitor()
         log.write("starting \(RliosCoreVersion())")
         try tunnel.start(config)
+        state.lock()
+        let stopped = stopping
+        state.unlock()
+        if stopped {
+            // stopTunnel ran while the core started: its stop may have come first.
+            try? tunnel.stop()
+            throw TunnelError("stopped while starting")
+        }
         log.write("started")
         startCaptchaWatch()
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        captchaTimer?.cancel()
+        state.lock()
+        stopping = true
+        let tunnel = currentTunnel
+        currentTunnel = nil
+        let timer = captchaTimer, monitor = pathMonitor
         captchaTimer = nil
-        pathMonitor?.cancel()
         pathMonitor = nil
-        let tunnel = self.tunnel
-        self.tunnel = nil
+        state.unlock()
+        timer?.cancel()
+        monitor?.cancel()
         // A transport that hangs while closing must not hold the stop: iOS would wait out its own
         // timeouts (~25 s) before the user sees Disconnected (vk-turn-proxy-ios does the same).
         let lock = NSLock()
@@ -135,8 +163,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             content.sound = .default
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "captcha", content: content, trigger: nil))
         }
-        timer.resume()
+        state.lock()
+        guard !stopping else {
+            state.unlock()
+            return
+        }
         captchaTimer = timer
+        state.unlock()
+        timer.resume()
     }
 
     private func startPathMonitor() {
@@ -161,8 +195,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             tunnel.updateDefaultInterface(iface.name, index: Int32(iface.index),
                                           expensive: path.isExpensive, constrained: path.isConstrained)
         }
-        monitor.start(queue: DispatchQueue(label: "app.rawline.ios.path"))
+        state.lock()
+        guard !stopping else {
+            state.unlock()
+            return
+        }
         pathMonitor = monitor
+        state.unlock()
+        monitor.start(queue: DispatchQueue(label: "app.rawline.ios.path"))
     }
 
     /// Called from Go (OpenTun) with rlios.NetworkSettings; blocks until NetworkExtension applied them.

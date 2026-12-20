@@ -5,6 +5,9 @@ import UIKit
 
 @MainActor
 final class ProfileStore: ObservableObject {
+    /// The one store of the app process (the UI and the background subscription refresh).
+    static let shared = ProfileStore()
+
     @Published private(set) var db = ProfileDatabase.load()
     @Published var settings = VPNSettings.load()
     @Published var message: String?
@@ -249,16 +252,35 @@ final class ProfileStore: ObservableObject {
         guard id != target, let from = db.profiles.firstIndex(where: { $0.id == id }),
               let to = db.profiles.firstIndex(where: { $0.id == target }) else { return }
         db.profiles.insert(db.profiles.remove(at: from), at: to)
+        saveOrderSoon()
     }
 
     func moveSubscription(_ id: UUID, to target: UUID) {
         guard id != target, let from = db.subscriptions.firstIndex(where: { $0.id == id }),
               let to = db.subscriptions.firstIndex(where: { $0.id == target }) else { return }
         db.subscriptions.insert(db.subscriptions.remove(at: from), at: to)
+        saveOrderSoon()
     }
 
     /// Saves the order once a drag ends, not on every row it passes.
-    func saveOrder() { persist() }
+    func saveOrder() {
+        orderSave?.cancel()
+        orderSave = nil
+        persist()
+    }
+
+    /// A drag dropped outside the list never ends in performDrop: its order is saved a moment after
+    /// the last move all the same.
+    private var orderSave: Task<Void, Never>?
+
+    private func saveOrderSoon() {
+        orderSave?.cancel()
+        orderSave = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveOrder()
+        }
+    }
 
     func removeSubscription(_ sub: Subscription) {
         db.subscriptions.removeAll { $0.id == sub.id }

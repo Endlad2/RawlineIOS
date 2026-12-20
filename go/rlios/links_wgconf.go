@@ -149,7 +149,8 @@ func parseWGConf(text, name string) (Profile, error) {
 			awg[awgTextKeys[key]] = value
 		case key == "randomtrailers" || key == "random_trailers" || key == "disablecookies" || key == "disable_cookies":
 			if v := strings.ToLower(value); v == "true" || v == "1" || v == "on" || v == "yes" {
-				awg[strings.Replace(strings.Replace(key, "random", "random_", 1), "disable", "disable_", 1)] = true
+				// random_trailers / disable_cookies in either spelling (not random__trailers).
+				awg[map[bool]string{true: "random_trailers", false: "disable_cookies"}[strings.HasPrefix(key, "random")]] = true
 			}
 		}
 	}

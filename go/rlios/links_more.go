@@ -113,7 +113,7 @@ func parseSnell(link string) (Profile, error) {
 		return Profile{}, err
 	}
 	q := u.Query()
-	psk := u.User.Username()
+	psk := userSecret(u)
 	if psk == "" {
 		psk = q.Get("psk")
 	}

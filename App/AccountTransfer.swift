@@ -133,7 +133,7 @@ struct AccountTransferSection: View {
         .alert("Аккаунты", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(result ?? "") }
-        .sheet(item: $sharing) { ShareSheet(url: $0.url) }
+        .shareSheet($sharing)
     }
 
     private func run(_ work: () throws -> String) {

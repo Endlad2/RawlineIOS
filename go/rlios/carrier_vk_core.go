@@ -3,6 +3,8 @@
 package rlios
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -35,23 +37,47 @@ func init() {
 		capInt(cfg, "workers", extensionCsqttWorkers)
 	})
 	registerProgram("sstp", sstp.Run, configFlag("--rawline-config"), nil)
-	registerProgram("freeturn", freeturn.Run, configFlag("--rawline-config"), func(cfg map[string]any) {
-		core, _ := cfg["core"].(map[string]any)
-		if core == nil {
-			return
-		}
-		if proxy, ok := core["proxy"].(map[string]any); ok {
-			proxy["listen"] = cfg["listen"]
-		}
-		if turn, ok := core["turn"].(map[string]any); ok {
-			capInt(turn, "n", extensionFreeturnStreams)
-		}
-		if vk, ok := core["vk"].(map[string]any); ok {
-			capInt(vk, "streamsPerCred", extensionFreeturnStreams)
-		}
-		if dir, err := os.UserCacheDir(); err == nil {
-			cfg["state_dir"] = filepath.Join(dir, "freeturn")
-			_ = os.MkdirAll(cfg["state_dir"].(string), 0o700)
-		}
+	// FreeTurn: on VK Teams its client would start the bundled qwdtt as a helper process, which iOS
+	// does not allow; the helper's TURN service runs in process instead (as for WDTT Plus) and the
+	// client finds it through RAWLINE_TURN_ACCOUNT_URL/KEY.
+	RegisterCarrier("freeturn", func() Carrier {
+		return &programCarrier{kind: "freeturn", run: freeturn.Run, args: configFlag("--rawline-config"), adjust: freeturnAdjust, prepare: freeturnTeams}
 	})
+}
+
+func freeturnAdjust(cfg map[string]any) {
+	core, _ := cfg["core"].(map[string]any)
+	if core == nil {
+		return
+	}
+	if proxy, ok := core["proxy"].(map[string]any); ok {
+		proxy["listen"] = cfg["listen"]
+	}
+	if turn, ok := core["turn"].(map[string]any); ok {
+		capInt(turn, "n", extensionFreeturnStreams)
+	}
+	if vk, ok := core["vk"].(map[string]any); ok {
+		capInt(vk, "streamsPerCred", extensionFreeturnStreams)
+	}
+	if dir, err := os.UserCacheDir(); err == nil {
+		cfg["state_dir"] = filepath.Join(dir, "freeturn")
+		_ = os.MkdirAll(cfg["state_dir"].(string), 0o700)
+	}
+}
+
+// freeturnTeams serves VK Teams TURN for a FreeTurn on Teams (bindAccount sets "teams").
+func freeturnTeams(ctx context.Context, cfg map[string]any) (func(), error) {
+	if teams, _ := cfg["teams"].(bool); !teams {
+		return func() {}, nil
+	}
+	address, key, err := qwdtt.ServeAccountTURN(ctx, []byte(`{"provider":"teams"}`))
+	if err != nil {
+		return nil, fmt.Errorf("VK Teams не выдал TURN для FreeTurn: %w", err)
+	}
+	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_URL", address)
+	_ = os.Setenv("RAWLINE_TURN_ACCOUNT_KEY", key)
+	return func() {
+		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_URL")
+		_ = os.Unsetenv("RAWLINE_TURN_ACCOUNT_KEY")
+	}, nil
 }

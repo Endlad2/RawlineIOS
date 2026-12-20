@@ -74,6 +74,10 @@ struct ProfileFormFields: View {
     private func write(_ path: String, _ newValue: Any?) {
         guard var object = Self.object(text) else { return }
         Self.set(&object, path.split(separator: ".").map(String.init), newValue)
+        // A uTLS fingerprint only applies with uTLS on (sing-box), as Android's TLS block writes it.
+        if path == "tls.utls.fingerprint" {
+            Self.set(&object, ["tls", "utls", "enabled"], newValue == nil ? nil : true)
+        }
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
            let json = String(data: data, encoding: .utf8) {
             text = json

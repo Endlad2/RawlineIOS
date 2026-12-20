@@ -8,12 +8,14 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 )
 
-// serveSOCKS answers SOCKS5 CONNECT on listener (RFC 1928) with the per-launch user/password
-// (RFC 1929) and dials through dial: the bridge for transports that hand back a network stack, not a
-// SOCKS port of their own. Returns when ctx ends or the listener closes.
+// serveSOCKS answers SOCKS5 CONNECT and UDP ASSOCIATE on listener (RFC 1928) with the per-launch
+// user/password (RFC 1929) and dials through dial: the bridge for transports that hand back a network
+// stack, not a SOCKS port of their own (AIVPN: aivpn-client's own SOCKS mode on Android answers both).
+// Returns when ctx ends or the listener closes.
 func serveSOCKS(ctx context.Context, listener net.Listener, user, pass string, dial func(context.Context, string, string) (net.Conn, error)) {
 	go func() {
 		<-ctx.Done()
@@ -27,8 +29,13 @@ func serveSOCKS(ctx context.Context, listener net.Listener, user, pass string, d
 		go func() {
 			defer conn.Close()
 			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-			target, err := socksHandshake(conn, user, pass)
+			target, udp, err := socksHandshake(conn, user, pass)
 			if err != nil {
+				return
+			}
+			if udp {
+				_ = conn.SetDeadline(time.Time{})
+				socksUDP(ctx, conn, dial)
 				return
 			}
 			dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -48,11 +55,146 @@ func serveSOCKS(ctx context.Context, listener net.Listener, user, pass string, d
 			go func() { _, _ = io.Copy(conn, remote); closeWrite(conn); done <- struct{}{} }()
 			select {
 			case <-done:
-				<-done
+				// One side closed its writing half: the other gets a while to finish, not forever.
+				select {
+				case <-done:
+				case <-ctx.Done():
+				case <-time.After(socksHalfCloseWait):
+				}
 			case <-ctx.Done():
 			}
 		}()
 	}
+}
+
+const socksHalfCloseWait = 2 * time.Minute
+
+// socksUDP relays an UDP ASSOCIATE while its TCP connection lives: datagrams from the client's loopback
+// address go out through dial("udp", target), one socket per target, and replies come back with the
+// target's address in the SOCKS header.
+func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, string, string) (net.Conn, error)) {
+	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		_, _ = control.Write([]byte{5, 1, 0, 1, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	defer relay.Close()
+	reply := []byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 0}
+	binary.BigEndian.PutUint16(reply[8:], uint16(relay.LocalAddr().(*net.UDPAddr).Port))
+	if _, err := control.Write(reply); err != nil {
+		return
+	}
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		// The association ends with its TCP connection (RFC 1928 section 7).
+		_, _ = io.Copy(io.Discard, control)
+		cancel()
+	}()
+	go func() {
+		<-run.Done()
+		_ = relay.Close()
+	}()
+	var (
+		mu      sync.Mutex
+		client  *net.UDPAddr
+		targets = map[string]net.Conn{}
+	)
+	defer func() {
+		mu.Lock()
+		for _, c := range targets {
+			_ = c.Close()
+		}
+		mu.Unlock()
+	}()
+	buf := make([]byte, 65535)
+	for {
+		n, from, err := relay.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		if !from.IP.IsLoopback() {
+			continue
+		}
+		target, header, payload, ok := socksUDPHeader(buf[:n])
+		if !ok {
+			continue
+		}
+		mu.Lock()
+		client = from
+		remote := targets[target]
+		mu.Unlock()
+		if remote == nil {
+			if len(targets) >= socksUDPTargets {
+				continue
+			}
+			dialCtx, stop := context.WithTimeout(run, 20*time.Second)
+			remote, err = dial(dialCtx, "udp", target)
+			stop()
+			if err != nil {
+				continue
+			}
+			mu.Lock()
+			targets[target] = remote
+			mu.Unlock()
+			go func(remote net.Conn, header []byte) {
+				in := make([]byte, 65535)
+				out := make([]byte, 0, 65535+len(header))
+				for {
+					m, err := remote.Read(in)
+					if err != nil {
+						return
+					}
+					mu.Lock()
+					to := client
+					mu.Unlock()
+					out = append(append(out[:0], header...), in[:m]...)
+					_, _ = relay.WriteToUDP(out, to)
+				}
+			}(remote, header)
+		}
+		_, _ = remote.Write(payload)
+	}
+}
+
+const socksUDPTargets = 256
+
+// socksUDPHeader splits a SOCKS5 UDP datagram: target host:port, the header to answer with, the payload.
+// Fragments are not supported (FRAG != 0 is dropped, as the RFC allows).
+func socksUDPHeader(b []byte) (string, []byte, []byte, bool) {
+	if len(b) < 4 || b[2] != 0 {
+		return "", nil, nil, false
+	}
+	var host string
+	end := 0
+	switch b[3] {
+	case 1:
+		end = 4 + 4
+		if len(b) < end+2 {
+			return "", nil, nil, false
+		}
+		host = net.IP(b[4:end]).String()
+	case 4:
+		end = 4 + 16
+		if len(b) < end+2 {
+			return "", nil, nil, false
+		}
+		host = net.IP(b[4:end]).String()
+	case 3:
+		if len(b) < 5 {
+			return "", nil, nil, false
+		}
+		end = 5 + int(b[4])
+		if len(b) < end+2 || b[4] == 0 {
+			return "", nil, nil, false
+		}
+		host = string(b[5:end])
+	default:
+		return "", nil, nil, false
+	}
+	port := binary.BigEndian.Uint16(b[end : end+2])
+	header := append([]byte(nil), b[:end+2]...)
+	return net.JoinHostPort(host, strconv.Itoa(int(port))), header, b[end+2:], true
 }
 
 func closeWrite(c net.Conn) {
@@ -63,15 +205,16 @@ func closeWrite(c net.Conn) {
 	}
 }
 
-// socksHandshake reads the greeting, the authentication and a CONNECT request; it returns host:port.
-func socksHandshake(conn net.Conn, user, pass string) (string, error) {
+// socksHandshake reads the greeting, the authentication and a CONNECT or UDP ASSOCIATE request; it
+// returns host:port (for UDP ASSOCIATE the client's own, unused) and whether it is UDP ASSOCIATE.
+func socksHandshake(conn net.Conn, user, pass string) (string, bool, error) {
 	head := make([]byte, 2)
 	if _, err := io.ReadFull(conn, head); err != nil || head[0] != 5 {
-		return "", errors.New("not socks5")
+		return "", false, errors.New("not socks5")
 	}
 	methods := make([]byte, head[1])
 	if _, err := io.ReadFull(conn, methods); err != nil {
-		return "", err
+		return "", false, err
 	}
 	want := byte(0)
 	if user != "" || pass != "" {
@@ -83,63 +226,63 @@ func socksHandshake(conn net.Conn, user, pass string) (string, error) {
 	}
 	if !found {
 		_, _ = conn.Write([]byte{5, 0xff})
-		return "", errors.New("no acceptable method")
+		return "", false, errors.New("no acceptable method")
 	}
 	if _, err := conn.Write([]byte{5, want}); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if want == 2 {
 		var ver [1]byte
 		if _, err := io.ReadFull(conn, ver[:]); err != nil || ver[0] != 1 {
-			return "", errors.New("bad auth version")
+			return "", false, errors.New("bad auth version")
 		}
 		u, err := readShort(conn)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		p, err := readShort(conn)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		ok := subtle.ConstantTimeCompare(u, []byte(user)) == 1 && subtle.ConstantTimeCompare(p, []byte(pass)) == 1
 		if !ok {
 			_, _ = conn.Write([]byte{1, 1})
-			return "", errors.New("bad credentials")
+			return "", false, errors.New("bad credentials")
 		}
 		if _, err := conn.Write([]byte{1, 0}); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	req := make([]byte, 4)
 	if _, err := io.ReadFull(conn, req); err != nil || req[0] != 5 {
-		return "", errors.New("bad request")
+		return "", false, errors.New("bad request")
 	}
-	if req[1] != 1 {
+	if req[1] != 1 && req[1] != 3 {
 		_, _ = conn.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0})
-		return "", errors.New("only CONNECT")
+		return "", false, errors.New("only CONNECT and UDP ASSOCIATE")
 	}
 	var host string
 	switch req[3] {
 	case 1, 4:
 		ip := make([]byte, map[byte]int{1: 4, 4: 16}[req[3]])
 		if _, err := io.ReadFull(conn, ip); err != nil {
-			return "", err
+			return "", false, err
 		}
 		host = net.IP(ip).String()
 	case 3:
 		name, err := readShort(conn)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		host = string(name)
 	default:
-		return "", errors.New("bad address type")
+		return "", false, errors.New("bad address type")
 	}
 	var port [2]byte
 	if _, err := io.ReadFull(conn, port[:]); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(port[:])))), nil
+	return net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(port[:])))), req[1] == 3, nil
 }
 
 func readShort(r io.Reader) ([]byte, error) {

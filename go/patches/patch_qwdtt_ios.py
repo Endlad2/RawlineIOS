@@ -148,6 +148,9 @@ func (c *csqttCommand) StdinPipe() (io.WriteCloser, error) {
 }
 
 func csqttSymbol(framework, symbol string) (unsafe.Pointer, error) {
+	// dlerror is per thread: keep dlopen and dlerror on one.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	var paths []string
 	if exe, err := os.Executable(); err == nil {
 		// RawlineTunnel.appex/RawlineTunnel -> Rawline.app/Frameworks
@@ -182,14 +185,17 @@ func (c *csqttCommand) Start() error {
 	}
 	f, err := csqttSymbol(library[0], library[1])
 	if err != nil {
+		_ = c.stdinR.Close()
 		return err
 	}
 	if !csqttRunning.TryLock() {
+		_ = c.stdinR.Close()
 		return errors.New("another CSQTT connection is still stopping")
 	}
 	outR, outW, err := os.Pipe()
 	if err != nil {
 		csqttRunning.Unlock()
+		_ = c.stdinR.Close()
 		return err
 	}
 	go func() {
@@ -225,7 +231,8 @@ func (c *csqttCommand) Start() error {
 		}
 		var keys []string
 		for _, kv := range c.Env {
-			if k, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "CSQTT_") {
+			// The bridge's own variables, and the VK Teams TURN helper it serves (RAWLINE_TURN_ACCOUNT_URL/KEY).
+			if k, v, ok := strings.Cut(kv, "="); ok && (strings.HasPrefix(k, "CSQTT_") || strings.HasPrefix(k, "RAWLINE_TURN_ACCOUNT_")) {
 				_ = os.Setenv(k, v)
 				keys = append(keys, k)
 			}

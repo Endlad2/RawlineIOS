@@ -203,12 +203,47 @@ extension ProfileStore {
 }
 
 /// The system share sheet for a file.
-struct ShareSheet: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+/// The system share sheet, presented by UIKit from the view it is attached to: on iPad it is a
+/// popover anchored there (a UIActivityViewController inside a SwiftUI sheet has no anchor).
+struct SharePresenter: UIViewRepresentable {
+    @Binding var target: ShareTarget?
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        return view
     }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+
+    func updateUIView(_ view: UIView, context: Context) {
+        guard let target, context.coordinator.shown != target.id else { return }
+        context.coordinator.shown = target.id
+        DispatchQueue.main.async {
+            guard var top = view.window?.rootViewController else {
+                self.target = nil
+                context.coordinator.shown = nil
+                return
+            }
+            while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+            let controller = UIActivityViewController(activityItems: [target.url], applicationActivities: nil)
+            controller.popoverPresentationController?.sourceView = view
+            controller.popoverPresentationController?.sourceRect = view.bounds
+            controller.completionWithItemsHandler = { _, _, _, _ in
+                context.coordinator.shown = nil
+                self.target = nil
+            }
+            top.present(controller, animated: true)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator { var shown: String? }
+}
+
+extension View {
+    /// Shares the file of `target` while it is set.
+    func shareSheet(_ target: Binding<ShareTarget?>) -> some View {
+        background(SharePresenter(target: target))
+    }
 }
 
 struct ShareTarget: Identifiable {

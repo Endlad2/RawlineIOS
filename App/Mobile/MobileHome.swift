@@ -92,12 +92,16 @@ struct MobileHomeView: View {
                         if let error = await vpn.replyOpenConnectAuth(challenge, values: values, cancel: cancel) { vpn.lastError = error }
                     }
                 }
+                // A swipe down would answer nothing and the next poll would open it again: "Отмена" answers.
+                .interactiveDismissDisabled()
             }
             .sheet(item: $captcha) { request in
                 CaptchaView(request: request) { result in
                     captcha = nil
                     Task { await vpn.submitCaptcha(result) }
                 }
+                // As above: "Отмена" tells the transport (error:closed), a swipe would not.
+                .interactiveDismissDisabled()
             }
             .confirmationDialog("Удалить сервер?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                                 titleVisibility: .visible) {
@@ -1044,7 +1048,7 @@ struct ImportSheets: ViewModifier {
                 Text("Регистрирует бесплатное устройство в Cloudflare WARP и добавляет его как сервер. Чтобы пустить трафик через WARP после другого сервера, соберите цепочку «сервер → WARP».")
             }
             .sheet(isPresented: $buildingGroup) { GroupBuilderView().mobileThemed() }
-            .sheet(item: $sharing) { target in ShareSheet(url: target.url) }
+            .shareSheet($sharing)
             .photosPicker(isPresented: $pickingQRPhoto, selection: $qrPhoto, matching: .images)
             .onChange(of: qrPhoto) { item in
                 guard let item else { return }

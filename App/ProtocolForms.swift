@@ -34,7 +34,16 @@ enum ProtocolForms {
 
     /// Where a field lives for this profile when the type moves it (Hysteria 2's obfuscation password).
     static func path(_ field: Field, in object: [String: Any], screen: String) -> String {
-        if screen == "hysteria", field.key == "obfs", object["type"] as? String == "hysteria2" { return "obfs.password" }
+        let type = object["type"] as? String
+        if screen == "hysteria", field.key == "obfs", type == "hysteria2" { return "obfs.password" }
+        // sing-box's Hysteria (v1) takes the text password as auth_str; auth is base64 bytes.
+        if screen == "hysteria", field.key == "auth", type == "hysteria" { return "auth_str" }
+        // Xray keeps the REALITY key our links write under publicKey ("password" is its alias).
+        if field.path == "streamSettings.realitySettings.password" { return "streamSettings.realitySettings.publicKey" }
+        // sing-box's TrustTunnel: quic_congestion_control.
+        if screen == "trusttunnel", field.key == "congestion_control" { return "quic_congestion_control" }
+        // WebSocket has no host option: the Host header.
+        if field.key == "transport.host", ProfileFormFields.value(object, "transport.type") as? String == "ws" { return "transport.headers.Host" }
         return field.path
     }
 
@@ -91,7 +100,8 @@ enum ProtocolForms {
             if key == "obfs_key" { return obfs == "wg-obfuscator" || obfs == "wgobfs" }
             if ["obfs_masking", "obfs_obfuscate_bytes", "obfs_media_ssrc"].contains(key) { return obfs == "wg-obfuscator" }
         case "xray_vless":
-            let network = string("streamSettings.network")
+            // Xray's older names of the same networks.
+            let network = ["tcp": "raw", "splithttp": "xhttp"][string("streamSettings.network")] ?? string("streamSettings.network")
             let security = string("streamSettings.security")
             let parts = field.path.split(separator: ".")
             if parts.count > 2, parts[0] == "streamSettings" {
@@ -127,7 +137,9 @@ enum ProtocolForms {
         }
         // MuxBlock: the multiplexer's settings while it is on; Brutal's speeds while Brutal is.
         if key.hasPrefix("multiplex."), key != "multiplex.enabled" {
-            if !on("multiplex.enabled") { return false }
+            // Xray's own form keeps it under mux.
+            let base = field.path.hasPrefix("mux.") ? "mux" : "multiplex"
+            if !on(base + ".enabled") { return false }
             if key == "multiplex.brutal.up_mbps" || key == "multiplex.brutal.down_mbps" { return on("multiplex.brutal.enabled") }
         }
         return true

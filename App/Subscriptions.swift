@@ -99,7 +99,8 @@ enum SubscriptionRefresh {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
             schedule()
             let work = Task { @MainActor in
-                let store = ProfileStore()
+                // The store the UI uses: a second one would overwrite its changes in profiles.json.
+                let store = ProfileStore.shared
                 await store.autoUpdateSubscriptions()
                 task.setTaskCompleted(success: true)
             }

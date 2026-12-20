@@ -63,6 +63,9 @@ func capInt(cfg map[string]any, key string, limit int) {
 	}
 }
 
+// programLaunch makes program starts take turns (Start).
+var programLaunch sync.Mutex
+
 func (c *programCarrier) Start(ctx context.Context, spec CarrierSpec, log func(string)) error {
 	cfg := spec.PrivateConfig()
 	if c.adjust != nil {
@@ -122,6 +125,11 @@ func (c *programCarrier) Start(ctx context.Context, spec CarrierSpec, log func(s
 	} else {
 		go func() { _, _ = io.WriteString(stdinW, first+"\n") }()
 	}
+	// The programs are packages of this process: while one starts it sets os.Args, flag.CommandLine and the
+	// standard logger (carrierpatch.py), which another starting at once would overwrite before its flags
+	// are read. Starts take turns until the start window below ends.
+	programLaunch.Lock()
+	defer programLaunch.Unlock()
 	go func() {
 		err := c.run(args, stdinR, stdoutW)
 		_ = stdoutW.Close()

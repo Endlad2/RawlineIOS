@@ -1,0 +1,59 @@
+package rlios
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// Fixes from the December 2026 audit of the link parsers.
+func TestAuditLinkFixes(t *testing.T) {
+	p, err := ParseLink("trojan://pa:ss@example.com:443?security=tls#t")
+	if err != nil || p.Outbound["password"] != "pa:ss" {
+		t.Fatalf("trojan password with ':': %v %v", p.Outbound, err)
+	}
+	link, err := clashLink(map[string]any{"type": "vless", "server": "example.com", "port": 443, "uuid": "11111111-1111-1111-1111-111111111111",
+		"network": "ws", "ws-opts": map[string]any{"path": "/a b"}})
+	if err != nil || strings.Contains(link, "+") {
+		t.Fatalf("clash link keeps '+' for a space: %s %v", link, err)
+	}
+	conf := "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.0.0.2/32\nJc = 3\nrandom_trailers = true\n" +
+		"[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 0.0.0.0/0\n"
+	w, err := parseWGConf(conf, "w")
+	if err != nil {
+		t.Skip("conf form not handled here:", err)
+	}
+	b, _ := json.Marshal(w)
+	if strings.Contains(string(b), "random__trailers") {
+		t.Fatalf("AWG key: %s", b)
+	}
+}
+
+func TestChainRealityLaterHop(t *testing.T) {
+	first, err := ParseLink("trojan://pw@first.example:443?security=tls#a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ParseLink("vless://11111111-1111-1111-1111-111111111111@second.example:443?security=reality&sni=example.com&pbk=Z7KRe1fJJ3Lk7Gn5GtbzmuhWIc5D3bF_BUw1M0pDiCI&sid=ab&fp=chrome&type=tcp#b")
+	if err != nil || second.Xray == nil {
+		t.Fatalf("REALITY not on Xray: %v", err)
+	}
+	second.Link = "vless://11111111-1111-1111-1111-111111111111@second.example:443?security=reality&sni=example.com&pbk=Z7KRe1fJJ3Lk7Gn5GtbzmuhWIc5D3bF_BUw1M0pDiCI&sid=ab&fp=chrome&type=tcp#b"
+	var s proxySet
+	if err := s.add(Profile{Type: "chain", Name: "c", Members: []Profile{first, second}}, "proxy", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.xrayOut) != 0 {
+		t.Fatal("a later REALITY hop went to Xray")
+	}
+	found := false
+	for _, a := range s.outbounds {
+		o, _ := a.(map[string]any)
+		if o["tag"] == "proxy" && o["type"] == "vless" && o["detour"] == "proxy-hop0" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no sing-box REALITY hop: %v", s.outbounds)
+	}
+}

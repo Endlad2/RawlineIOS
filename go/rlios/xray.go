@@ -32,7 +32,11 @@ func normalizeXrayNetwork(network string) string {
 }
 
 // vlessNeedsXray mirrors OutboundFactory.useXrayVless (RawlineMobile) for the iOS preference.
-func vlessNeedsXray(q url.Values) bool {
+func vlessNeedsXray(q url.Values) bool { return vlessEngineXray(q, true) }
+
+// vlessEngineXray is vlessNeedsXray; realityToXray false keeps plain REALITY on sing-box (a later hop of a
+// chain, which Xray outbounds here cannot be).
+func vlessEngineXray(q url.Values, realityToXray bool) bool {
 	transport := normalizeXrayNetwork(first(q, "type", "net"))
 	encryption := q.Get("encryption")
 	security := strings.ToLower(strings.TrimSpace(q.Get("security")))
@@ -56,7 +60,21 @@ func vlessNeedsXray(q url.Values) bool {
 		(security == "tls" || q.Get("sni") != "")
 	// RawlineMobile's default (XhttpAndReality): XHTTP and REALITY go to Xray. sing-box's REALITY
 	// client fails the verification on servers Xray connects to ("reality verification failed").
-	return xrayOnly || rawHTTPOverTLS || transport == "xhttp" || transport == "xdrive" || security == "reality"
+	return xrayOnly || rawHTTPOverTLS || transport == "xhttp" || transport == "xdrive" || (realityToXray && security == "reality")
+}
+
+// singBoxHop is p on sing-box when only the REALITY preference put it on Xray: a chain's later hop dials
+// through the hop before it, which only sing-box outbounds do here (as before REALITY went to Xray).
+func singBoxHop(p Profile) (Profile, bool) {
+	if p.Type != "vless" || !strings.HasPrefix(strings.ToLower(p.Link), "vless://") {
+		return p, false
+	}
+	sb, err := parseVLESSWith(p.Link, false)
+	if err != nil || sb.Xray != nil || sb.Outbound == nil {
+		return p, false
+	}
+	p.Xray, p.Outbound, p.Note = nil, sb.Outbound, sb.Note
+	return p, true
 }
 
 // withEngineOfLink moves a VLESS profile saved before REALITY went to Xray onto the engine its link

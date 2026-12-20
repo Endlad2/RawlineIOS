@@ -73,6 +73,11 @@ func lanInbound(settings Settings) (map[string]any, error) {
 		return nil, fmt.Errorf("LAN proxy port %d: use 1024-65535", port)
 	}
 	in := map[string]any{"type": "mixed", "tag": "lan-in", "listen": "0.0.0.0", "listen_port": port}
+	// Without both a login and a password the proxy is open to the network (the settings say so);
+	// one of them alone would leave it open while looking protected.
+	if (settings.LANUser == "") != (settings.LANPass == "") {
+		return nil, errors.New("LAN proxy: set both the login and the password, or neither")
+	}
 	if settings.LANUser != "" && settings.LANPass != "" {
 		in["users"] = []any{map[string]any{"username": settings.LANUser, "password": settings.LANPass}}
 	}
@@ -143,6 +148,8 @@ const (
 	tagDirect    = "direct"
 	tagDNSRemote = "dns-remote"
 	tagDNSDirect = "dns-direct"
+	// The system resolver that finds a hostname direct DNS server (dns.google of tls://dns.google).
+	tagDNSBootstrap = "dns-bootstrap"
 )
 
 // dnsServer turns "https://1.1.1.1/dns-query", "tls://dns.google", "udp://8.8.8.8:53", "8.8.8.8" or
@@ -188,7 +195,11 @@ func dnsServer(tag, address, detour string) (map[string]any, error) {
 	}
 	// A hostname server needs a resolver that does not loop through itself.
 	if net.ParseIP(u.Hostname()) == nil {
-		server["domain_resolver"] = tagDNSDirect
+		if tag == tagDNSDirect {
+			server["domain_resolver"] = tagDNSBootstrap
+		} else {
+			server["domain_resolver"] = tagDNSDirect
+		}
 	}
 	return server, nil
 }
@@ -233,6 +244,10 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		}
 	}
 
+	lan, err := lanInbound(settings)
+	if err != nil {
+		return RunConfig{}, err
+	}
 	remoteDNS, err := dnsServer(tagDNSRemote, settings.RemoteDNS, tagProxy)
 	if err != nil {
 		return RunConfig{}, err
@@ -252,8 +267,17 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	var rules []any
 	if settings.Sniff {
 		rules = append(rules, map[string]any{"action": "sniff"})
+	} else {
+		// hijack-dns matches by the sniffed protocol: with Sniffing off, DNS alone is still sniffed.
+		rules = append(rules, map[string]any{"action": "sniff", "sniffer": []string{"dns"}})
 	}
 	rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
+	if lan != nil {
+		// Devices on the LAN proxy never reach this phone's own loopback services (the clash API,
+		// the dashboard, the Xray and transport bridges).
+		rules = append(rules, map[string]any{"inbound": []string{"lan-in"}, "ip_cidr": []string{"127.0.0.0/8", "::1/128"}, "action": "reject"},
+			map[string]any{"inbound": []string{"lan-in"}, "domain": []string{"localhost"}, "action": "reject"})
+	}
 	if settings.BypassLAN {
 		rules = append(rules, map[string]any{"ip_is_private": true, "outbound": tagDirect})
 	}
@@ -342,17 +366,13 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		tun["mtu"] = settings.MTU
 	}
 	inbounds := []any{tun}
-	lan, err := lanInbound(settings)
-	if err != nil {
-		return RunConfig{}, err
-	}
 	if lan != nil {
 		inbounds = append(inbounds, lan)
 	}
 	config := map[string]any{
 		"log": map[string]any{"level": settings.LogLevel, "timestamp": true},
 		"dns": map[string]any{
-			"servers":  []any{remoteDNS, directDNS},
+			"servers":  []any{remoteDNS, directDNS, map[string]any{"type": "local", "tag": tagDNSBootstrap}},
 			"rules":    dnsRules,
 			"final":    tagDNSRemote,
 			"strategy": strategy,

@@ -275,6 +275,19 @@ func parseURL(link string) (*url.URL, error) {
 	return u, nil
 }
 
+// userSecret is the whole user part of a link as one password: a ':' inside it belongs to the password
+// (trojan, anytls, hysteria2, snell), where u.User.Username() would cut it.
+func userSecret(u *url.URL) string {
+	if u.User == nil {
+		return ""
+	}
+	secret := u.User.Username()
+	if pw, ok := u.User.Password(); ok {
+		secret += ":" + pw
+	}
+	return secret
+}
+
 // hostPort splits u.Host, accepting bracketed IPv6.
 func hostPort(u *url.URL, defaultPort int) (string, int, error) {
 	host := u.Hostname()
@@ -435,7 +448,9 @@ func splitEarlyData(path string) (string, int) {
 	return u.String(), ed
 }
 
-func parseVLESS(link string) (Profile, error) {
+func parseVLESS(link string) (Profile, error) { return parseVLESSWith(link, true) }
+
+func parseVLESSWith(link string, realityToXray bool) (Profile, error) {
 	u, err := parseURL(link)
 	if err != nil {
 		return Profile{}, err
@@ -445,7 +460,7 @@ func parseVLESS(link string) (Profile, error) {
 		return Profile{}, err
 	}
 	q := u.Query()
-	if vlessNeedsXray(q) {
+	if vlessEngineXray(q, realityToXray) {
 		x, err := xrayVLESSOutbound(u, q, server, port)
 		if err != nil {
 			return Profile{}, err
@@ -556,7 +571,7 @@ func parseTrojan(link string) (Profile, error) {
 		return Profile{}, err
 	}
 	q := u.Query()
-	out := map[string]any{"type": "trojan", "server": server, "server_port": port, "password": u.User.Username()}
+	out := map[string]any{"type": "trojan", "server": server, "server_port": port, "password": userSecret(u)}
 	if !strings.EqualFold(q.Get("security"), "none") {
 		if q.Get("security") == "" {
 			q.Set("security", "tls")
@@ -648,10 +663,7 @@ func parseHysteria2(link string) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	password := u.User.Username()
-	if pw, ok := u.User.Password(); ok {
-		password += ":" + pw
-	}
+	password := userSecret(u)
 	out := map[string]any{"type": "hysteria2", "server": server, "server_port": port, "password": password}
 	if m := q.Get("mport"); m != "" {
 		hop = strings.ReplaceAll(m, "-", ":")
@@ -885,7 +897,7 @@ func parseAnyTLS(link string) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	out := map[string]any{"type": "anytls", "server": server, "server_port": port, "password": u.User.Username()}
+	out := map[string]any{"type": "anytls", "server": server, "server_port": port, "password": userSecret(u)}
 	out["tls"] = tlsOptions(u.Query(), server, true)
 	return Profile{Name: fragmentName(link, ""), Type: "anytls", Outbound: out}, nil
 }
