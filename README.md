@@ -7,13 +7,13 @@
 **iOS-клиент на ядрах sing-box и Xray**
 
 <p>
-<a href="https://www.apple.com/ios/"><img src="docs/badges/ios.svg?v=3" alt="iOS"></a>
-<a href="https://www.apple.com/ipados/"><img src="docs/badges/ipados.svg?v=3" alt="iPadOS"></a>
-<a href="https://www.swift.org"><img src="docs/badges/swift.svg?v=3" alt="Swift"></a>
-<a href="https://go.dev"><img src="docs/badges/go.svg?v=3" alt="Go"></a>
-<a href="https://github.com/SagerNet/sing-box"><img src="docs/badges/sing-box.svg?v=3" alt="sing-box"></a>
-<a href="https://github.com/XTLS/Xray-core"><img src="docs/badges/xray.svg?v=3" alt="Xray"></a>
-<a href="https://t.me/raw_comm"><img src="docs/badges/telegram.svg?v=3" alt="Telegram"></a>
+<a href="https://www.apple.com/ios/"><img src="docs/badges/ios.svg?v=4" alt="iOS"></a>
+<a href="https://www.apple.com/ipados/"><img src="docs/badges/ipados.svg?v=4" alt="iPadOS"></a>
+<a href="https://www.swift.org"><img src="docs/badges/swift.svg?v=4" alt="Swift"></a>
+<a href="https://go.dev"><img src="docs/badges/go.svg?v=4" alt="Go"></a>
+<a href="https://github.com/SagerNet/sing-box"><img src="docs/badges/sing-box.svg?v=4" alt="sing-box"></a>
+<a href="https://github.com/XTLS/Xray-core"><img src="docs/badges/xray.svg?v=4" alt="Xray"></a>
+<a href="https://t.me/raw_comm"><img src="docs/badges/telegram.svg?v=4" alt="Telegram"></a>
 </p>
 
 </div>
