@@ -20,7 +20,7 @@ type Settings struct {
 	Sniff       bool   `json:"sniff"`
 	StrictRoute bool   `json:"strict_route,omitempty"`
 	// Extra direct domains/suffixes and CIDRs (split tunnelling by destination; iOS has no per-app VPN
-	// for a consumer app, see PORTING.md).
+	// for a consumer app).
 	DirectDomains []string `json:"direct_domains,omitempty"`
 	DirectCIDRs   []string `json:"direct_cidrs,omitempty"`
 	// DirectRU sends Russian sites straight out: .ru/.su/.рф by suffix (free) and Russian IP ranges

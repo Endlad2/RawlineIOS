@@ -14,7 +14,7 @@ import (
 
 // Profile is what the app stores per server. Outbound is a sing-box outbound (or, for WireGuard, an
 // endpoint) without its tag; the config builder tags it. Native transports that are not linked into
-// the iOS core yet keep their link and stay Supported=false until their stage lands (see PORTING.md).
+// the iOS core yet keep their link and stay Supported=false until their stage lands.
 type Profile struct {
 	Name     string         `json:"name"`
 	Type     string         `json:"type"`
@@ -46,7 +46,7 @@ type Profile struct {
 }
 
 // Schemes RawlineMobile imports that run through a native client process on Android. On iOS each
-// one must become an in-process library first (PORTING.md, stage 3+).
+// one must become an in-process library first.
 var nativeSchemes = map[string]string{}
 
 // ParseText splits a pasted text, a QR payload or a subscription body into profiles. Base64
