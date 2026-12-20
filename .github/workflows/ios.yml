@@ -3,6 +3,7 @@ run-name: iOS ${{ github.ref_name }}
 on:
   push:
     branches: [dev, main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -168,9 +169,14 @@ jobs:
   app:
     name: App + PacketTunnel (unsigned)
     needs: [core, aivpn, rust]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
+      - name: Check tag version
+        if: github.ref_type == 'tag'
+        run: |
+          echo "${GITHUB_REF_NAME#v}" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' \
+            || { echo "::error::Tag $GITHUB_REF_NAME is not v<major>[.<minor>[.<patch>]]"; exit 1; }
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -203,9 +209,11 @@ jobs:
           xcodegen generate
       - name: Build for device (unsigned)
         run: |
+          VERSION_SETTINGS=(CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER")
+          if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION_SETTINGS+=(MARKETING_VERSION="${GITHUB_REF_NAME#v}"); fi
           xcodebuild -project Rawline.xcodeproj -scheme Rawline -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" "${VERSION_SETTINGS[@]}" build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 \
             || { grep -E -A2 'error:|ld: |Undefined symbols|referenced from' "$RUNNER_TEMP/xcodebuild.log" | head -150; tail -40 "$RUNNER_TEMP/xcodebuild.log"; exit 1; }
           grep -E 'warning: .*\.swift' "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -40 || true
           test -d build/Build/Products/Release-iphoneos/Rawline.app
@@ -232,3 +240,21 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xcodebuild-sim.log" 2>&1 \
             || { grep -E -A2 'error:|ld: |Undefined symbols|referenced from' "$RUNNER_TEMP/xcodebuild-sim.log" | head -150; tail -40 "$RUNNER_TEMP/xcodebuild-sim.log"; exit 1; }
           test -d build-sim/Build/Products/Debug-iphonesimulator/Rawline.app
+
+  request-release:
+    name: Request signed release
+    if: github.ref_type == 'tag'
+    needs: [go-test, config-check, app]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: strangerxxx
+          repositories: rawline-ios-release
+      - name: Dispatch release.yml in strangerxxx/rawline-ios-release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh workflow run release.yml -R strangerxxx/rawline-ios-release -f tag="$GITHUB_REF_NAME" -f run_id="$GITHUB_RUN_ID"
