@@ -653,7 +653,7 @@ struct LayoutMiniature: View {
                 FlagBadge(flag: "🇩🇪").frame(width: 20, height: 20)
                 Text(Locale.current.localizedString(forRegionCode: "DE") ?? "DE").font(.geologica(16, .medium))
             }
-            Text("Проверить текущее соединение").font(.geologica(13)).foregroundStyle(palette.muted).padding(.top, 4)
+            Text("Проверить текущее\nподключение").font(.geologica(12)).foregroundStyle(palette.muted).padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
     }

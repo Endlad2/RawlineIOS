@@ -152,10 +152,15 @@ struct MobileThemed: ViewModifier {
         let night = MobileNight(rawValue: night) ?? .system
         let dark = night.scheme.map { $0 == .dark } ?? (system == .dark)
         let palette = MobilePalette(style: MobileStyle(rawValue: style) ?? .neutral, dark: dark)
+        // Grey is always dark; otherwise the chosen theme, or the system's when it follows the system.
+        let scheme: ColorScheme? = palette.grey ? .dark : night.scheme
         content
             .environment(\.palette, palette)
-            // Grey is always dark; otherwise the chosen theme, or the system's when it follows the system.
-            .preferredColorScheme(palette.grey ? .dark : night.scheme)
+            // The scheme goes on the window, not on each presentation: every sheet used to set its own
+            // preferredColorScheme, and those fought over the window when one opened or closed, so system
+            // text blinked and for a moment took the other scheme's colour on the palette's background.
+            .background(WindowScheme(scheme: scheme).frame(width: 0, height: 0).accessibilityHidden(true))
+            .environment(\.colorScheme, scheme ?? system)
             .tint(palette.accent)
             .toggleStyle(MobileToggleStyle())
             .font(.geologica(16))
@@ -164,6 +169,23 @@ struct MobileThemed: ViewModifier {
 
 extension View {
     func mobileThemed() -> some View { modifier(MobileThemed()) }
+}
+
+/// Sets the window's interface style, which every sheet, alert, menu and the keyboard follow.
+private struct WindowScheme: UIViewRepresentable {
+    let scheme: ColorScheme?
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.style = scheme.map { $0 == .dark ? .dark : .light } ?? .unspecified }
+
+    final class Probe: UIView {
+        var style: UIUserInterfaceStyle = .unspecified { didSet { apply() } }
+        override func didMoveToWindow() { super.didMoveToWindow(); apply() }
+        private func apply() {
+            guard let window, window.overrideUserInterfaceStyle != style else { return }
+            window.overrideUserInterfaceStyle = style
+        }
+    }
 }
 
 extension Font {

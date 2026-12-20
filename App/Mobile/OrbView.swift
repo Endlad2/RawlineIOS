@@ -1,118 +1,199 @@
 import Foundation
+import QuartzCore
 import SwiftUI
 import UIKit
 
 /// RawlineMobile's connect button (MobileOrbArtwork): a disc whose edge is a slow wave, stronger once connected,
 /// with rings travelling out of it; while connecting a bright stroke runs round the edge. Everything eases between
 /// the states.
+///
+/// Drawn as RawlineMobile draws it: a view of its own that repaints on every screen refresh (CADisplayLink, 120 Hz
+/// on ProMotion; postInvalidateOnAnimation there). Two SwiftUI ways (a Canvas fed by a display link, then a
+/// TimelineView) left it still on devices: a frame came only when the state changed, and the system's Reduce
+/// Motion stopped it altogether, which RawlineMobile does not do.
 struct OrbView: View {
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
     let connected: Bool
     let connecting: Bool
     var pressed = false
 
-    @State private var model = OrbModel()
-
     var body: some View {
-        // Redrawn on every screen refresh (ProMotion included), as RawlineMobile's postInvalidateOnAnimation.
-        // The orb is not a Button's label (OrbButton): SwiftUI kept such a label still, so it drew only when
-        // the state changed.
-        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion || scenePhase != .active)) { context in
-            let now = context.date
-            Canvas { canvas, size in
-                model.step(now: now, connected: connected, connecting: connecting, pressed: pressed, animated: !reduceMotion)
-                draw(&canvas, size: size, now: now)
-            }
-        }
-        .drawingGroup()
+        OrbCanvas(connected: connected, connecting: connecting, pressed: pressed,
+                  ink: UIColor(palette.text), muted: UIColor(palette.muted), day: palette.light)
+            .accessibilityHidden(true)
     }
 
     /// The disc's radius in a frame of `side`: RawlineMobile's 0.27 of a 190 dp button in a 240 pt one.
     static func radius(_ side: CGFloat) -> CGFloat { side * 0.27 * 190 / 240 }
+}
 
-    private func draw(_ canvas: inout GraphicsContext, size: CGSize, now: Date) {
+private struct OrbCanvas: UIViewRepresentable {
+    let connected: Bool
+    let connecting: Bool
+    let pressed: Bool
+    let ink: UIColor
+    let muted: UIColor
+    let day: Bool
+
+    func makeUIView(context: Context) -> OrbCanvasView { OrbCanvasView() }
+
+    func updateUIView(_ view: OrbCanvasView, context: Context) {
+        view.connected = connected
+        view.connecting = connecting
+        view.pressed = pressed
+        view.ink = ink
+        view.muted = muted
+        view.day = day
+    }
+}
+
+/// The orb's own view: every screen refresh steps the eased state and draws one frame.
+final class OrbCanvasView: UIView {
+    var connected = false
+    var connecting = false
+    var pressed = false
+    var ink: UIColor = .white
+    var muted: UIColor = .gray
+    var day = false
+    private let model = OrbModel()
+    private var link: CADisplayLink?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit { link?.invalidate() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        link?.invalidate()
+        link = nil
+        guard window != nil else { return }
+        let link = CADisplayLink(target: Proxy(self), selector: #selector(Proxy.tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    /// The link holds its target strongly; the proxy lets the view go.
+    private final class Proxy: NSObject {
+        weak var view: OrbCanvasView?
+        init(_ view: OrbCanvasView) { self.view = view }
+        @objc func tick() { view?.setNeedsDisplay() }
+    }
+
+    private func alpha(_ color: UIColor, _ a: CGFloat) -> CGColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, o: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &o)
+        return UIColor(red: r, green: g, blue: b, alpha: max(0, min(1, a * o))).cgColor
+    }
+
+    private func white(_ a: CGFloat) -> CGColor { UIColor(white: 1, alpha: max(0, min(1, a))).cgColor }
+
+    private func radial(_ g: CGContext, _ colors: [CGColor], center: CGPoint, radius: CGFloat, clamp: Bool) {
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1]) else { return }
+        g.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius,
+                             options: clamp ? [.drawsAfterEndLocation] : [])
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let g = UIGraphicsGetCurrentContext() else { return }
+        let now = Date()
+        model.step(now: now, connected: connected, connecting: connecting, pressed: pressed, animated: true)
         let m = model
-        let cx = size.width / 2, cy = size.height / 2
-        // The disc as RawlineMobile's: radius 0.27 of its 190 dp button (148 compact), here a 240 pt frame
-        // (190 compact), so 51 pt (40 pt) as there. Only the disc gives under the finger (pressScale 0.92).
-        let base = Self.radius(min(size.width, size.height)) * m.press
-        let ink = palette.text
-        let day = palette.light
+        let cx = bounds.midX, cy = bounds.midY
+        let base = OrbView.radius(min(bounds.width, bounds.height)) * CGFloat(m.press)
+        let lit = CGFloat(m.lit), wave = CGFloat(m.wave), spin = CGFloat(m.spin)
 
-        // Rings leaving the edge.
-        if m.lit > 0.01 && !reduceMotion {
+        // The rings leave the edge and fade before they reach the caption.
+        if lit > 0.01 {
             let cycle = 3.4
             let t = now.timeIntervalSinceReferenceDate
+            g.setLineWidth(1)
             for index in 0..<3 {
-                let travel = (t.truncatingRemainder(dividingBy: cycle) / cycle + Double(index) / 3).truncatingRemainder(dividingBy: 1)
+                let travel = CGFloat((t.truncatingRemainder(dividingBy: cycle) / cycle + Double(index) / 3).truncatingRemainder(dividingBy: 1))
                 let r = base * (1.08 + 0.5 * travel)
-                let alpha = (1 - travel) * (1 - travel) * 70 / 255 * m.wave
-                canvas.stroke(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r)),
-                              with: .color(ink.opacity(alpha)), lineWidth: 1)
+                g.setStrokeColor(alpha(ink, (1 - travel) * (1 - travel) * 70 / 255 * wave))
+                g.strokeEllipse(in: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
             }
         }
         // A soft light behind the disc grows with the connection.
-        if m.lit > 0.01 {
-            let r = base * 1.55
-            canvas.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r)),
-                        with: .radialGradient(Gradient(colors: [ink.opacity(34 / 255 * m.lit), .clear]),
-                                              center: CGPoint(x: cx, y: cy), startRadius: 0, endRadius: r))
+        if lit > 0.01 {
+            radial(g, [alpha(ink, 34 / 255 * lit), alpha(ink, 0)], center: CGPoint(x: cx, y: cy), radius: base * 1.55, clamp: false)
         }
         // The wavy edge.
-        var edge = Path()
+        let edge = CGMutablePath()
         let steps = 144
         for step in 0...steps {
             let theta = Double(step) * 2 * Double.pi / Double(steps)
-            let swell: Double = 1 + m.wave * 0.06 * sin(8 * theta + m.phase * 8) + m.wave * 0.02 * sin(3 * theta - m.phase * 3)
+            let swell = 1 + m.wave * 0.06 * sin(8 * theta + m.phase * 8) + m.wave * 0.02 * sin(3 * theta - m.phase * 3)
             let r = base * CGFloat(swell)
-            let p = CGPoint(x: cx + r * CGFloat(Foundation.cos(theta)), y: cy + r * CGFloat(Foundation.sin(theta)))
+            let p = CGPoint(x: cx + r * CGFloat(cos(theta)), y: cy + r * CGFloat(sin(theta)))
             if step == 0 { edge.move(to: p) } else { edge.addLine(to: p) }
         }
         edge.closeSubpath()
-        // RawlineMobile draws the body, the glint and the caustic as one shader at one alpha: by night
-        // (127 + 128 lit) / 255, by day whole.
-        let bodyAlpha = day ? 1 : (127 + 128 * m.lit) / 255
-        // A drop: thin at the top, gathering light low in its body.
-        canvas.fill(edge, with: .radialGradient(
-            Gradient(colors: day ? [Color(white: 1, opacity: 235 / 255), Color(red: 232 / 255, green: 232 / 255, blue: 240 / 255, opacity: 120 / 255)]
-                                 : [Color(white: 1, opacity: 60 / 255 * bodyAlpha), Color(white: 1, opacity: 16 / 255 * bodyAlpha)]),
-            center: CGPoint(x: cx, y: cy + base * 0.62), startRadius: 0, endRadius: base * 1.5))
-        // The bright patch high on the left.
-        let light: Double = 241.0 * Double.pi / 180
-        canvas.fill(edge, with: .radialGradient(
-            Gradient(colors: [Color(white: 1, opacity: (day ? 200 : 60) / 255 * bodyAlpha), .clear]),
-            center: CGPoint(x: cx + base * 0.7 * CGFloat(Foundation.cos(light)), y: cy + base * 0.7 * CGFloat(Foundation.sin(light))), startRadius: 0, endRadius: base * 0.8))
-        // The caustic glow low in the body.
-        let causticAlpha = day ? 22.0 / 255 : 80.0 / 255 * bodyAlpha
-        canvas.fill(edge, with: .radialGradient(
-            Gradient(colors: [(day ? Color.black : Color.white).opacity(causticAlpha), .clear]),
-            center: CGPoint(x: cx, y: cy + base * 1.05), startRadius: 0, endRadius: base * 0.85))
+        // The body, the glint and the caustic: one fill at one alpha, by night (127 + 128 lit) / 255.
+        let body: CGFloat = day ? 1 : (127 + 128 * lit) / 255
+        g.saveGState()
+        g.addPath(edge)
+        g.clip()
+        radial(g, day ? [UIColor(white: 1, alpha: 235 / 255).cgColor, UIColor(red: 232 / 255, green: 232 / 255, blue: 240 / 255, alpha: 120 / 255).cgColor]
+                      : [white(60 / 255 * body), white(16 / 255 * body)],
+               center: CGPoint(x: cx, y: cy + base * 0.62), radius: base * 1.5, clamp: true)
+        let light = 241.0 * Double.pi / 180
+        radial(g, [white((day ? 200 : 60) / 255 * body), white(0)],
+               center: CGPoint(x: cx + base * 0.7 * CGFloat(cos(light)), y: cy + base * 0.7 * CGFloat(sin(light))), radius: base * 0.8, clamp: false)
+        let causticInk: UIColor = day ? .black : .white
+        radial(g, [alpha(causticInk, (day ? 22 : 80) / 255 * body), alpha(causticInk, 0)],
+               center: CGPoint(x: cx, y: cy + base * 1.05), radius: base * 0.85, clamp: false)
+        g.restoreGState()
         // The rim.
-        canvas.stroke(edge, with: .linearGradient(
-            Gradient(colors: [(day ? Color.black : Color.white).opacity((day ? 34 : 190) / 255),
-                              (day ? Color.black : Color.white).opacity((day ? 16 : 46) / 255)]),
-            startPoint: CGPoint(x: cx, y: cy - base), endPoint: CGPoint(x: cx, y: cy + base)), lineWidth: 1.2)
-        // The stroke that runs round while connecting.
-        if m.spin > 0.01 {
+        g.saveGState()
+        g.addPath(edge)
+        g.setLineWidth(1.2)
+        g.replacePathWithStrokedPath()
+        g.clip()
+        let rimInk: UIColor = day ? .black : .white
+        if let rim = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                colors: [alpha(rimInk, (day ? 34 : 190) / 255), alpha(rimInk, (day ? 16 : 46) / 255)] as CFArray, locations: [0, 1]) {
+            g.drawLinearGradient(rim, start: CGPoint(x: cx, y: cy - base), end: CGPoint(x: cx, y: cy + base),
+                                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        g.restoreGState()
+        // The stroke that runs round while connecting: 225 degrees from angle * 2, brightening towards its head.
+        if spin > 0.01 {
             let ring = base * 1.14
-            var arc = Path()
-            let start = Angle.degrees(m.angle * 2)
-            arc.addArc(center: CGPoint(x: cx, y: cy), radius: ring, startAngle: start, endAngle: start + .degrees(225), clockwise: false)
-            canvas.stroke(arc, with: .conicGradient(Gradient(stops: [.init(color: .clear, location: 0), .init(color: ink.opacity(m.spin), location: 0.62),
-                                                                      .init(color: .clear, location: 0.63)]),
-                                                    center: CGPoint(x: cx, y: cy), angle: start),
-                          style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            let start = CGFloat(m.angle * 2) * .pi / 180
+            let pieces = 90
+            g.setLineWidth(3)
+            for k in 0..<pieces {
+                let from = start + CGFloat(k) / CGFloat(pieces) * 225 * .pi / 180
+                let to = start + CGFloat(k + 1) / CGFloat(pieces) * 225 * .pi / 180
+                let sweep = CGFloat(k + 1) / CGFloat(pieces) * 225 / 360
+                g.setLineCap(k == pieces - 1 ? .round : .butt)
+                g.setStrokeColor(alpha(ink, min(1, sweep / 0.62) * spin))
+                let arc = UIBezierPath(arcCenter: CGPoint(x: cx, y: cy), radius: ring, startAngle: from, endAngle: to, clockwise: true)
+                g.addPath(arc.cgPath)
+                g.strokePath()
+            }
         }
         // The power symbol.
         let glyph = base * 0.34
-        let symbol = Color(uiColor: UIColor(palette.muted).blended(with: UIColor(ink), fraction: m.lit))
-        var power = Path()
-        power.addArc(center: CGPoint(x: cx, y: cy), radius: glyph, startAngle: .degrees(-55), endAngle: .degrees(235), clockwise: false)
+        g.setLineCap(.round)
+        g.setLineWidth(base * 0.055)
+        g.setStrokeColor(muted.blended(with: ink, fraction: m.lit).cgColor)
+        let power = UIBezierPath(arcCenter: CGPoint(x: cx, y: cy), radius: glyph,
+                                 startAngle: -55 * .pi / 180, endAngle: 235 * .pi / 180, clockwise: true)
         power.move(to: CGPoint(x: cx, y: cy - glyph * 1.3))
         power.addLine(to: CGPoint(x: cx, y: cy - glyph * 0.15))
-        canvas.stroke(power, with: .color(symbol), style: StrokeStyle(lineWidth: base * 0.055, lineCap: .round))
+        g.addPath(power.cgPath)
+        g.strokePath()
     }
 }
 

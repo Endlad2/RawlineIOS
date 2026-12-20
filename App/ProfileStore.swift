@@ -400,19 +400,23 @@ final class ProfileStore: ObservableObject {
         }
     }
 
-    /// "Проверить текущее соединение": the running connection's exit as an IP service sees it, asked through
-    /// the tunnel (RawlineMobile's ExitIp, ipwho.is then ipinfo.io). Shown under the connect button only, never
-    /// on a server's row.
+    /// "Проверить текущее соединение": the running connection's ping through the whole tunnel (RawlineMobile's
+    /// URL test of the current connection, https://www.google.com/generate_204, "Успешно: N мс" or "н/д"), with
+    /// its exit as an IP service sees it (ExitIp: ipwho.is, then ipinfo.io). Shown under the connect button
+    /// only, never on a server's row.
     @Published private(set) var currentExit: String?
     private var currentExitTask: Task<Void, Never>?
 
     func checkCurrentConnection() {
         guard currentExitTask == nil else { return }
-        currentExit = "…"
+        currentExit = String(localized: "Проверка пинга")
         currentExitTask = Task { [weak self] in
-            let result = await Self.lookupExit()
-            guard let self else { return }
-            self.currentExit = result
+            async let ping = Self.tunnelPing()
+            async let exit = Self.lookupExit()
+            let (latency, place) = await (ping, exit)
+            guard let self, !Task.isCancelled else { return }
+            let pingText = latency.map { String(localized: "Успешно:\u{00A0}\($0)\u{00A0}мс") } ?? String(localized: "н/д")
+            self.currentExit = [pingText, place].filter { !$0.isEmpty }.joined(separator: "\n")
             self.currentExitTask = nil
         }
     }
@@ -421,6 +425,24 @@ final class ProfileStore: ObservableObject {
         currentExitTask?.cancel()
         currentExitTask = nil
         currentExit = nil
+    }
+
+    /// One request through the tunnel on a fresh connection, as the core's URL test times it: connect, TLS and
+    /// the answer. Nil when it fails or takes more than 10 s.
+    private nonisolated static func tunnelPing() async -> Int? {
+        guard let url = URL(string: "https://www.google.com/generate_204") else { return nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        let start = DispatchTime.now().uptimeNanoseconds
+        guard let (_, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode) else { return nil }
+        return max(1, Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000))
     }
 
     private nonisolated static func lookupExit() async -> String {
@@ -444,7 +466,8 @@ final class ProfileStore: ObservableObject {
                 failure = error.localizedDescription
             }
         }
-        return "✕ \(failure)"
+        _ = failure
+        return ""
     }
 
     static func heldByTunnel(_ profile: StoredProfile) -> Bool {

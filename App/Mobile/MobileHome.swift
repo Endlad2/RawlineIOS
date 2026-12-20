@@ -463,8 +463,10 @@ struct MobileHomeView: View {
         HStack(alignment: .center) {
             if connected {
                 Button { store.checkCurrentConnection() } label: {
-                    Text(store.currentExit ?? String(localized: "Проверить текущее соединение"))
-                        .font(.geologica(15)).foregroundStyle(palette.muted).multilineTextAlignment(.leading)
+                    // RawlineMobile: "Проверить текущее\nподключение", 12, two lines; here the ping, then the exit.
+                    Text(store.currentExit ?? String(localized: "Проверить текущее\nподключение"))
+                        .font(.geologica(12)).foregroundStyle(palette.muted).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Label(Self.rate(stats.down), systemImage: "arrow.down").font(.geologica(15)).foregroundStyle(palette.muted).monospacedDigit()
