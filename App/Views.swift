@@ -526,6 +526,8 @@ struct RuleSetsView: View {
         .mobileForm()
         .navigationTitle("Списки правил")
         .toolbar { EditButton() }
+        // Saved here too: the screen that opened it may not be watching the settings.
+        .onChange(of: store.settings.ruleSets) { _ in store.saveSettings() }
     }
 }
 

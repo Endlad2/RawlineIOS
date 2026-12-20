@@ -105,8 +105,9 @@ final class ServerTestsModel: ObservableObject {
         poll = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 700_000_000)
-                guard let self, self.speedRunning,
-                      let live = try? JSONSerialization.jsonObject(with: Data(RliosSpeedTestProgress().utf8)) as? [String: Any],
+                // Ends with the test (or the screen), not only when the callback cancels it.
+                guard let self, self.speedRunning else { return }
+                guard let live = try? JSONSerialization.jsonObject(with: Data(RliosSpeedTestProgress().utf8)) as? [String: Any],
                       live["running"] as? Bool == true else { continue }
                 self.speedResult?.download = live["download"] as? String ?? ""
                 self.speedResult?.upload = live["upload"] as? String ?? ""

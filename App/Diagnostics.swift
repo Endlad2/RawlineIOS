@@ -17,6 +17,13 @@ enum Diagnostics {
         }
     }
 
+    /// A DNS server address without what may identify the user (a DoH path, user info, a query).
+    static func hiddenDNS(_ address: String) -> String {
+        guard let url = URL(string: address), let scheme = url.scheme, let host = url.host else { return address }
+        let hidden = !["", "/", "/dns-query", "/resolve"].contains(url.path) || url.user != nil || url.query != nil
+        return hidden ? "\(scheme)://\(host)/[hidden]" : address
+    }
+
     /// The header of the report (versions, device, settings without secrets, kinds of servers) and the log given.
     static func report(log: String) -> String {
         var lines: [String] = []
@@ -28,6 +35,11 @@ enum Diagnostics {
         lines.append("Memory: \(ProcessInfo.processInfo.physicalMemory / 1_048_576) MB")
         var settings = VPNSettings.load()
         settings.apiSecret = "[hidden]"
+        // The LAN proxy's login and a DNS server address with a token in its path or user part stay private.
+        if !settings.lanUser.isEmpty { settings.lanUser = "[hidden]" }
+        if !settings.lanPass.isEmpty { settings.lanPass = "[hidden]" }
+        settings.remoteDNS = hiddenDNS(settings.remoteDNS)
+        settings.directDNS = hiddenDNS(settings.directDNS)
         settings.ruleSets = settings.ruleSets.map { RuleSet(name: $0.name, url: "[url]", action: $0.action) }
         lines.append("Settings: " + settings.json)
         let db = ProfileDatabase.load()

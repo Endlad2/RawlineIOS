@@ -87,7 +87,8 @@ final class StatsModel: ObservableObject {
     private func traffic(secret: String) async {
         while !Task.isCancelled {
             do {
-                let (bytes, _) = try await URLSession.shared.bytes(for: CoreAPI.request("/traffic", secret: secret))
+                let (bytes, response) = try await URLSession.shared.bytes(for: CoreAPI.request("/traffic", secret: secret))
+                if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
                 error = nil
                 for try await line in bytes.lines {
                     guard let doc = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
@@ -97,6 +98,8 @@ final class StatsModel: ObservableObject {
                     history.append(Point(id: tick, up: up, down: down))
                     if history.count > 60 { history.removeFirst(history.count - 60) }
                 }
+                // The stream ended (the core restarted): reconnect after a pause, not in a busy loop.
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             } catch {
                 if Task.isCancelled { return }
                 self.error = String(localized: "Статистика недоступна: VPN не подключён или статистика выключена в настройках")
@@ -112,16 +115,17 @@ final class StatsModel: ObservableObject {
         totalDown = (doc["downloadTotal"] as? NSNumber)?.int64Value ?? 0
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plainISO = ISO8601DateFormatter()
         connections = (doc["connections"] as? [[String: Any]] ?? []).map { c in
             let meta = c["metadata"] as? [String: Any] ?? [:]
             let host = [meta["host"], meta["destinationIP"]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? "?"
-            let port = meta["destinationPort"] as? String ?? ""
+            let port = (meta["destinationPort"] as? String) ?? (meta["destinationPort"] as? NSNumber)?.stringValue ?? ""
             return Connection(id: c["id"] as? String ?? UUID().uuidString, host: port.isEmpty ? host : "\(host):\(port)",
                               network: (meta["network"] as? String ?? "").uppercased(),
                               chain: (c["chains"] as? [String] ?? []).reversed().joined(separator: " → "),
                               rule: c["rule"] as? String ?? "", up: (c["upload"] as? NSNumber)?.int64Value ?? 0,
                               down: (c["download"] as? NSNumber)?.int64Value ?? 0,
-                              start: (c["start"] as? String).flatMap { iso.date(from: $0) })
+                              start: (c["start"] as? String).flatMap { iso.date(from: $0) ?? plainISO.date(from: $0) })
         }.sorted { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) }
     }
 
