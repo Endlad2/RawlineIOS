@@ -18,7 +18,7 @@ final class ProfileStore: ObservableObject {
     /// Exit IP and country per profile ("203.0.113.5 · DE"), or the error.
     @Published private(set) var exitInfo: [UUID: String] = [:]
     private var ipCallbacks: [UUID: IPTestCallback] = [:]
-    private var testRun = 0
+    @Published private(set) var testRun = 0
     /// Servers whose ping is under way: each shows its spinner until its own result comes.
     @Published private(set) var pinging: Set<UUID> = []
     /// Subscriptions being fetched: their refresh arrows turn meanwhile.
@@ -191,7 +191,8 @@ final class ProfileStore: ObservableObject {
         updating.insert(sub.id)
         defer { updating.remove(sub.id) }
         do {
-            let (body, headers, finalURL) = try await Self.fetch(url, hwid: settings.subscriptionHWID)
+            let (body, headers, finalURL) = try await Self.fetch(url, hwid: settings.subscriptionHWID,
+                                                                  timeout: sub.timeoutSeconds, userAgent: sub.userAgent)
             var error: NSError?
             let headerJSON = String(decoding: (try? JSONSerialization.data(withJSONObject: headers)) ?? Data("{}".utf8), as: UTF8.self)
             let tag = headers.first { $0.key.caseInsensitiveCompare("Encrypt-Tag") == .orderedSame }?.value ?? ""
@@ -204,13 +205,22 @@ final class ProfileStore: ObservableObject {
             let route = RliosParseProviderRouteJSON(routing, text, &routeError)
             var output = RliosParseLinks(text, &error)
             if let error { throw error }
-            if !(sub.include ?? "").isEmpty || !(sub.exclude ?? "").isEmpty {
+            if sub.ignoreFilters != true, !(sub.include ?? "").isEmpty || !(sub.exclude ?? "").isEmpty {
                 output = RliosFilterProfiles(output, sub.include ?? "", sub.exclude ?? "", &error)
                 if let error { throw error }
             }
             // Removed while it loaded: its servers would be left without a subscription.
             guard db.subscriptions.contains(where: { $0.id == sub.id }) else { return }
-            let fresh = StoredProfile.fromParserOutput(output, group: sub.id.uuidString)
+            var fresh = StoredProfile.fromParserOutput(output, group: sub.id.uuidString)
+            // RawlineMobile's SubscriptionFilters: the first of each server survives; servers this app cannot run go.
+            if sub.removeDuplicates == true {
+                var seen = Set<String>()
+                fresh = fresh.filter { seen.insert($0.link.flatMap { $0.isEmpty ? nil : $0 } ?? $0.json).inserted }
+            }
+            if sub.removeInvalid == true { fresh = fresh.filter(\.supported) }
+            if sub.sortRule == 2 {
+                fresh.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            }
             let selectedLink = db.profiles.first { $0.id == db.selected && $0.group == sub.id.uuidString }?.link
             db.profiles.removeAll { $0.group == sub.id.uuidString }
             db.profiles.append(contentsOf: fresh)
@@ -228,6 +238,8 @@ final class ProfileStore: ObservableObject {
             persist()
             message = String(localized: "\(sub.name): \(fresh.count) серверов")
         } catch {
+            // A load the system broke off (the view that started it went away) is no failure of the subscription.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             if let i = db.subscriptions.firstIndex(where: { $0.id == sub.id }) {
                 db.subscriptions[i].lastError = error.localizedDescription
                 persist()
@@ -237,10 +249,11 @@ final class ProfileStore: ObservableObject {
     }
 
     /// The body (at most 64 MB), the response headers and the final URL after redirects.
-    nonisolated static func fetch(_ url: URL, hwid: Bool) async throws -> (String, [String: String], String) {
-        var request = URLRequest(url: url, timeoutInterval: 30)
+    nonisolated static func fetch(_ url: URL, hwid: Bool, timeout: Int? = nil, userAgent: String? = nil) async throws -> (String, [String: String], String) {
+        var request = URLRequest(url: url, timeoutInterval: TimeInterval(min(300, max(5, timeout ?? 30))))
         // Panels serving Happ's full Xray JSON otherwise leave out protocols such as Hysteria2.
-        request.setValue("Happ/3.0 Rawline-iOS", forHTTPHeaderField: "User-Agent")
+        let agent = (userAgent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        request.setValue(agent.isEmpty || agent.contains("\n") ? "Happ/3.0 Rawline-iOS" : agent, forHTTPHeaderField: "User-Agent")
         if hwid {
             let (id, version) = await MainActor.run {
                 (UIDevice.current.identifierForVendor?.uuidString ?? "", UIDevice.current.systemVersion)
@@ -387,12 +400,59 @@ final class ProfileStore: ObservableObject {
         }
     }
 
+    /// "Проверить текущее соединение": the running connection's exit as an IP service sees it, asked through
+    /// the tunnel (RawlineMobile's ExitIp, ipwho.is then ipinfo.io). Shown under the connect button only, never
+    /// on a server's row.
+    @Published private(set) var currentExit: String?
+    private var currentExitTask: Task<Void, Never>?
+
+    func checkCurrentConnection() {
+        guard currentExitTask == nil else { return }
+        currentExit = "…"
+        currentExitTask = Task { [weak self] in
+            let result = await Self.lookupExit()
+            guard let self else { return }
+            self.currentExit = result
+            self.currentExitTask = nil
+        }
+    }
+
+    func clearCurrentConnection() {
+        currentExitTask?.cancel()
+        currentExitTask = nil
+        currentExit = nil
+    }
+
+    private nonisolated static func lookupExit() async -> String {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let providers: [(String, String, String)] = [("https://ipwho.is/", "ip", "country_code"), ("https://ipinfo.io/json", "ip", "country")]
+        var failure = "нет ответа"
+        for (address, ipKey, countryKey) in providers {
+            guard let url = URL(string: address) else { continue }
+            do {
+                let (data, response) = try await session.data(from: url)
+                guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
+                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let ip = json[ipKey] as? String, !ip.isEmpty else { continue }
+                let country = json[countryKey] as? String ?? ""
+                return [ip, flag(country)].filter { !$0.isEmpty }.joined(separator: " · ")
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+        return "✕ \(failure)"
+    }
+
     static func heldByTunnel(_ profile: StoredProfile) -> Bool {
         guard let running = VPNController.tunnelProfileJSON else { return false }
         return RliosSharesRemoteSession(running, profile.json)
     }
 
-    private static func flag(_ country: String) -> String {
+    nonisolated private static func flag(_ country: String) -> String {
         let code = country.uppercased()
         guard code.count == 2 else { return code }
         let flag = code.unicodeScalars.compactMap { UnicodeScalar(127_397 + $0.value) }.map(String.init).joined()
@@ -402,7 +462,7 @@ final class ProfileStore: ObservableObject {
     /// Subscriptions older than `maxAge` are refreshed when the app comes to the foreground.
     func autoUpdateSubscriptions() async {
         for sub in db.subscriptions where sub.autoUpdate != false &&
-            (sub.updated.map { Date().timeIntervalSince($0) > TimeInterval(sub.intervalHours * 3600) } ?? true) {
+            (sub.updated.map { Date().timeIntervalSince($0) > sub.interval } ?? true) {
             await update(sub)
         }
     }

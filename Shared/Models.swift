@@ -54,6 +54,22 @@ struct Subscription: Codable, Identifiable, Hashable {
     /// The link it came from was encrypted: its URL is not shown.
     var hidden: Bool?
     var lastError: String?
+    /// RawlineMobile's group settings: the servers' order (0 as listed, 1 by ping, 2 by name), what an update
+    /// drops, the request it makes, how often it runs and whether the info card shows.
+    var sortRule: Int?
+    var removeDuplicates: Bool?
+    var removeInvalid: Bool?
+    var ignoreFilters: Bool?
+    var timeoutSeconds: Int?
+    var userAgent: String?
+    var updateMinutes: Int?
+    var showInfoCard: Bool?
+
+    /// Seconds between automatic updates: the period set here, else the provider's interval, else 12 hours.
+    var interval: TimeInterval {
+        if let minutes = updateMinutes, minutes > 0 { return TimeInterval(max(15, minutes) * 60) }
+        return TimeInterval(intervalHours * 3600)
+    }
 
     /// Hours between automatic updates: the provider's interval, else 12.
     var intervalHours: Int { max(1, info?.intervalHours ?? 12) }

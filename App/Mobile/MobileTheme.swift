@@ -508,17 +508,28 @@ struct MobileGlyph: Shape {
 struct MobileSpinner: View {
     @Environment(\.palette) private var palette
     var size: CGFloat = 20
-    @State private var turn = false
-    @State private var grow = false
+    /// When this spinner started: a new one (a new test) begins from the start of the turn.
+    @State private var start = Date()
 
     var body: some View {
-        Circle()
-            .trim(from: 0, to: grow ? 0.72 : 0.12)
-            .stroke(palette.accent, style: StrokeStyle(lineWidth: size * 0.1, lineCap: .round))
-            .animation(.easeInOut(duration: 0.66).repeatForever(autoreverses: true), value: grow)
-            .rotationEffect(.degrees(turn ? 360 : 0))
-            .animation(.linear(duration: 1.0).repeatForever(autoreverses: false), value: turn)
-            .frame(width: size, height: size)
-            .onAppear { turn = true; grow = true }
+        // Drawn every screen frame from the clock (Material's indeterminate ring: the arc grows and shrinks
+        // while the whole turns), so list updates around it cannot stall or jump it.
+        TimelineView(.animation) { context in
+            let t = context.date.timeIntervalSince(start)
+            let cycle = 1.333
+            let phase = t.truncatingRemainder(dividingBy: cycle) / cycle
+            let eased = 0.5 - 0.5 * cos(phase * 2 * .pi)
+            let sweep = 0.08 + 0.64 * eased
+            Canvas { canvas, box in
+                let w = size * 0.1
+                let rect = CGRect(origin: .zero, size: box).insetBy(dx: w / 2, dy: w / 2)
+                var arc = Path()
+                let from = Angle.degrees((t * 300).truncatingRemainder(dividingBy: 360))
+                arc.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
+                           startAngle: from, endAngle: from + .degrees(360 * sweep), clockwise: false)
+                canvas.stroke(arc, with: .color(palette.accent), style: StrokeStyle(lineWidth: w, lineCap: .round))
+            }
+        }
+        .frame(width: size, height: size)
     }
 }

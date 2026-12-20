@@ -8,6 +8,10 @@ struct SubscriptionView: View {
     @EnvironmentObject private var store: ProfileStore
     @State var sub: Subscription
     @State private var filterError: String?
+    @State private var url = ""
+    @State private var urlError: String?
+    @State private var minutes = ""
+    @State private var timeout = ""
 
     private var servers: Int { store.db.profiles.filter { $0.group == sub.id.uuidString }.count }
 
@@ -16,9 +20,17 @@ struct SubscriptionView: View {
             Section {
                 TextField("Название", text: $sub.name)
                 if sub.hidden == true {
-                    LabeledContent("Адрес", value: "скрыт провайдером")
+                    LabeledContent("URL", value: "скрыт провайдером")
                 } else {
-                    Text(sub.url).font(.caption).textSelection(.enabled).lineLimit(3)
+                    TextField("URL", text: $url, axis: .vertical)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .font(.footnote).lineLimit(1...4)
+                    if let urlError { Text(urlError).font(.footnote).foregroundStyle(.red) }
+                }
+                Picker("Правило сортировки серверов", selection: Binding(get: { sub.sortRule ?? 0 }, set: { sub.sortRule = $0 })) {
+                    Text("Не сортировать").tag(0)
+                    Text("По задержке").tag(1)
+                    Text("По имени").tag(2)
                 }
                 LabeledContent("Серверов", value: "\(servers)")
                 if let updated = sub.updated {
@@ -54,8 +66,24 @@ struct SubscriptionView: View {
                 TextField("Убирать серверы (регулярное выражение)", text: Binding(get: { sub.exclude ?? "" }, set: { sub.exclude = $0 }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 if let filterError { Text(filterError).font(.footnote).foregroundStyle(.red) }
+                Toggle("Не использовать фильтр имён", isOn: Binding(get: { sub.ignoreFilters == true }, set: { sub.ignoreFilters = $0 }))
             } header: { Text("Фильтр по имени") } footer: {
                 Text("Без учёта регистра, например «germany|нидерланды». Применяется при следующем обновлении.")
+            }
+            Section {
+                Toggle("Удалить дублирующиеся профили", isOn: Binding(get: { sub.removeDuplicates == true }, set: { sub.removeDuplicates = $0 }))
+                Toggle("Удалить недействительные профили", isOn: Binding(get: { sub.removeInvalid == true }, set: { sub.removeInvalid = $0 }))
+                Toggle("Карточка сведений о подписке", isOn: Binding(get: { sub.showInfoCard != false }, set: { sub.showInfoCard = $0 }))
+            } header: { Text("Обновление") } footer: {
+                Text("Недействительные — серверы, которые это приложение не запускает. Применяется при следующем обновлении.")
+            }
+            Section {
+                TextField("Тайм-аут запроса подписки (сек)", text: $timeout).keyboardType(.numberPad)
+                TextField("UserAgent", text: Binding(get: { sub.userAgent ?? "" }, set: { sub.userAgent = $0.isEmpty ? nil : $0 }))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Период автообновления (мин)", text: $minutes).keyboardType(.numberPad)
+            } header: { Text("Запрос") } footer: {
+                Text("Пусто — по умолчанию: 30 с, UserAgent Happ, период от провайдера (иначе 12 ч). Период — не меньше 15 минут.")
             }
             Section {
                 Toggle("Обновлять автоматически", isOn: Binding(get: { sub.autoUpdate != false }, set: { sub.autoUpdate = $0 }))
@@ -70,6 +98,11 @@ struct SubscriptionView: View {
         }
         .mobileForm()
         .navigationTitle(sub.name)
+        .onAppear {
+            url = sub.url
+            minutes = sub.updateMinutes.map(String.init) ?? ""
+            timeout = sub.timeoutSeconds.map(String.init) ?? ""
+        }
         .onDisappear(perform: save)
     }
 
@@ -78,6 +111,17 @@ struct SubscriptionView: View {
     }
 
     private func save() {
+        if sub.hidden != true {
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let u = URL(string: trimmed), ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host != nil {
+                sub.url = trimmed
+                urlError = nil
+            } else {
+                urlError = String(localized: "Нужен адрес http(s)://")
+            }
+        }
+        sub.updateMinutes = Int(minutes.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
+        sub.timeoutSeconds = Int(timeout.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
         var error: NSError?
         _ = RliosFilterProfiles("[]", sub.include ?? "", sub.exclude ?? "", &error)
         filterError = error?.localizedDescription

@@ -52,7 +52,18 @@ struct MobileHomeView: View {
     private var pinned: Set<String> { Set(pinnedRaw.split(separator: ",").map(String.init)) }
 
     private var profiles: [StoredProfile] {
-        let list = store.db.profiles.filter { ($0.group ?? "") == groupID }
+        var list = store.db.profiles.filter { ($0.group ?? "") == groupID }
+        // A subscription sorted by ping: tested servers fastest first, unreachable and untested after (stable).
+        if subscription?.sortRule == 1 {
+            func key(_ p: StoredProfile) -> Int {
+                guard let ms = store.latency[p.id] else { return Int.max }
+                return ms > 0 ? ms : Int.max - 1
+            }
+            list = list.enumerated().sorted { a, b in
+                let ka = key(a.element), kb = key(b.element)
+                return ka != kb ? ka < kb : a.offset < b.offset
+            }.map(\.element)
+        }
         let pins = pinned
         return list.filter { pins.contains($0.id.uuidString) } + list.filter { !pins.contains($0.id.uuidString) }
     }
@@ -77,6 +88,8 @@ struct MobileHomeView: View {
             }
             .task(id: vpn.status) { await poll() }
             .onChange(of: vpn.status) { status in
+                // A new connection (or none) has another exit: the last check no longer holds.
+                if status != .connected { store.clearCurrentConnection() }
                 if status == .connected, store.settings.stats { stats.start(secret: store.settings.apiSecret) } else { stats.stop() }
             }
             .onAppear {
@@ -148,8 +161,7 @@ struct MobileHomeView: View {
                 }
                 .padding(.horizontal, 16)
             }
-            .alwaysBounces()
-            .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
+            .bouncesWhenLonger()
             if !layout.below.isEmpty {
                 VStack(spacing: 0) { ForEach(layout.below) { homePart($0) } }
                     .padding(.horizontal, 16).padding(.bottom, 8)
@@ -173,19 +185,16 @@ struct MobileHomeView: View {
             .frame(width: heightClass == .compact ? 300 : 360)
             VStack(spacing: 0) {
                 if !layout.scrolls(.groupHeader, wide: true) { groupHeader }
-                // Fills the column, so a short list still follows the finger and springs back, as the left one.
-                GeometryReader { box in
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            if layout.scrolls(.groupHeader, wide: true) { groupHeader }
-                            rows
-                            Spacer(minLength: 40)
-                        }
-                        .frame(minHeight: box.size.height + 1, alignment: .top)
+                // A list that fits stays put (RawlineMobile's RecyclerView); a longer one scrolls. Subscriptions
+                // update from the refresh button, as there: the list has no pull-to-refresh.
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if layout.scrolls(.groupHeader, wide: true) { groupHeader }
+                        rows
+                        Spacer(minLength: 40)
                     }
-                    .alwaysBounces()
                 }
-                .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
+                .bouncesWhenLonger()
             }
         }
         .padding(.horizontal, 16)
@@ -364,12 +373,10 @@ struct MobileHomeView: View {
 
     private var orb: some View {
         VStack(spacing: 6) {
-            Button(action: toggle) {
-                OrbView(connected: connected, connecting: connecting).frame(width: layout.orbSize, height: layout.orbSize)
-            }
-            .buttonStyle(OrbButtonStyle())
-            .disabled(store.selected == nil || store.selected?.supported == false)
-            .padding(.top, 10)
+            OrbButton(connected: connected, connecting: connecting,
+                      enabled: store.selected != nil && store.selected?.supported != false, action: toggle)
+                .frame(width: layout.orbSize, height: layout.orbSize)
+                .padding(.top, 10)
             .padding(.bottom, -layout.orbSize * 0.16)
             Text(caption)
                 .font(.geologica(16)).foregroundStyle(palette.muted)
@@ -453,9 +460,9 @@ struct MobileHomeView: View {
 
     @ViewBuilder private var connectionLine: some View {
         HStack(alignment: .center) {
-            if connected, let selected = store.selected {
-                Button { store.ipTest(selected) } label: {
-                    Text(store.exitInfo[selected.id] ?? String(localized: "Проверить текущее соединение"))
+            if connected {
+                Button { store.checkCurrentConnection() } label: {
+                    Text(store.currentExit ?? String(localized: "Проверить текущее соединение"))
                         .font(.geologica(15)).foregroundStyle(palette.muted).multilineTextAlignment(.leading)
                 }
                 Spacer()
@@ -531,7 +538,7 @@ struct MobileHomeView: View {
                 .foregroundStyle(palette.muted)
             }
             .padding(.leading, 22)
-            if let info = subscription?.info { quota(info) }
+            if let info = subscription?.info, subscription?.showInfoCard != false { quota(info) }
         }
         .padding(.top, 18)
     }
@@ -635,10 +642,10 @@ struct MobileHomeView: View {
                     },
                 ]) {
                     ServerRow(profile: profile, selected: profile.id == store.selected?.id, latency: store.latency[profile.id],
-                              exitInfo: store.exitInfo[profile.id], pinned: pinned.contains(profile.id.uuidString), testing: store.pinging.contains(profile.id)) {
+                              exitInfo: store.exitInfo[profile.id], pinned: pinned.contains(profile.id.uuidString), testing: store.pinging.contains(profile.id), testRun: store.testRun) {
                         editing = EditorTarget(profile: profile)
                     }
-                    .onTapGesture { if !SwipeGesture.justSwiped { store.select(profile) } }
+                    .onTapGesture { if !SwipeGesture.justSwiped { choose(profile) } }
                     .contextMenu { profileMenu(profile) }
                 }
                 .reorderable(profile.id, dragging: $draggingRow, compatible: { a, b in
@@ -740,6 +747,14 @@ struct MobileHomeView: View {
 
     private func go(_ route: Route) { path.append(route) }
 
+    /// A tap on a server: it becomes the selected one, and a running tunnel moves to it.
+    private func choose(_ profile: StoredProfile) {
+        let changed = store.selected?.id != profile.id
+        store.select(profile)
+        guard changed, vpn.isActive, profile.supported else { return }
+        Task { await vpn.switchTo(profile: profile, settings: store.settings) }
+    }
+
     private func toggle() {
         if vpn.isActive {
             vpn.disconnect()
@@ -787,6 +802,7 @@ struct ServerRow: View {
     let exitInfo: String?
     let pinned: Bool
     let testing: Bool
+    var testRun = 0
     let edit: () -> Void
 
     var body: some View {
@@ -825,7 +841,8 @@ struct ServerRow: View {
     @ViewBuilder private var latencyView: some View {
         // While pinged the spinner shows even over an old result; the new one fades in (RawlineMobile, 120 ms).
         if testing {
-            MobileSpinner(size: 20).transition(.opacity)
+            // A new test (the button pressed again) starts a fresh spinner: its turn begins over.
+            MobileSpinner(size: 20).id(testRun).transition(.opacity)
         } else if let latency {
             Group {
                 if latency > 0 {
@@ -1204,8 +1221,9 @@ extension View {
 
 extension View {
     /// A scroll view that springs even when its content is shorter than it (iOS 16.4+ says so outright).
-    @ViewBuilder func alwaysBounces() -> some View {
-        if #available(iOS 16.4, *) { scrollBounceBehavior(.always) } else { self }
+    /// Scrolls (and bounces) only when the content is longer than the view.
+    @ViewBuilder func bouncesWhenLonger() -> some View {
+        if #available(iOS 16.4, *) { scrollBounceBehavior(.basedOnSize) } else { self }
     }
 }
 

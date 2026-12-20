@@ -166,6 +166,17 @@ final class VPNController: ObservableObject {
         }
     }
 
+    /// Another server while the tunnel runs (RawlineMobile restarts its service on a new selection): the tunnel
+    /// stops, and once it is down it starts on the new one.
+    func switchTo(profile: StoredProfile, settings: VPNSettings) async {
+        guard isActive else { return }
+        disconnect()
+        for _ in 0..<100 where status != .disconnected && status != .invalid {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        await connect(profile: profile, settings: settings)
+    }
+
     func disconnect() {
         Self.tunnelProfileJSON = nil
         manager?.connection.stopVPNTunnel()

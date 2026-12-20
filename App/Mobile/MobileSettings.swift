@@ -35,18 +35,18 @@ struct MobileSettingsView: View {
         MobileScreen {
             ScrollView {
                 VStack(spacing: 12) {
-                    link("gearshape", "Общие настройки") { GeneralSettingsView() }
-                    link("cable.connector", "TUN и прокси") { TunSettingsView() }
+                    link("gearshape", "Основные настройки") { GeneralSettingsView() }
+                    link("cable.connector", "Настройки TUN и прокси") { TunSettingsView() }
                     link("cpu", "Настройки ядра") { CoreSettingsView() }
                     link("globe", "Настройки DNS") { DNSSettingsView() }
-                    link("arrow.triangle.branch", "Маршрутизация") { MobileRoutingView() }
+                    link("arrow.triangle.branch", "Настройки маршрутизации") { MobileRoutingView() }
                     link("list.bullet.rectangle", "Настройки подписок") { SubscriptionSettingsView() }
                     link("bubble.left", "Лаборатория аккаунтов") { AccountLabView() }
                     link("server.rack", "Деплой протоколов") { DeployListView().mobileForm() }
-                    link("sparkle", "Оформление") { AppearanceView() }
-                    link("archivebox", "Резервное копирование") { BackupSettingsView() }
+                    link("sparkle", "Внешний вид") { AppearanceView() }
+                    link("archivebox", "Резервное копирование и восстановление") { BackupSettingsView() }
                     link("doc.text", "Логи") { LogView() }
-                    link("info.circle", "О программе") { AboutView() }
+                    link("info.circle", "О приложении") { AboutView() }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -82,7 +82,7 @@ struct GeneralSettingsView: View {
             }.mobileRow()
         }
         .mobileForm()
-        .navigationTitle("Общие настройки")
+        .navigationTitle("Основные настройки")
         .onChange(of: store.settings) { _ in store.saveSettings() }
     }
 }
@@ -124,7 +124,7 @@ struct TunSettingsView: View {
             }.mobileRow()
         }
         .mobileForm()
-        .navigationTitle("TUN и прокси")
+        .navigationTitle("Настройки TUN и прокси")
         .onChange(of: store.settings) { _ in store.saveSettings() }
     }
 }
@@ -189,7 +189,7 @@ struct MobileRoutingView: View {
             }.mobileRow()
         }
         .mobileForm()
-        .navigationTitle("Маршрутизация")
+        .navigationTitle("Настройки маршрутизации")
         .toolbar(.visible, for: .navigationBar)
         .onChange(of: store.settings) { _ in store.saveSettings() }
     }
@@ -250,28 +250,33 @@ struct AppearanceView: View {
     @AppStorage("uiStyle") private var style = MobileStyle.neutral.rawValue
     @AppStorage("nightMode") private var night = MobileNight.system.rawValue
 
+    /// RawlineMobile's theme list (qmobile_surface_themes_new): each theme is a style with its own day or night.
+    private static let themes: [(name: String, style: MobileStyle, night: MobileNight)] = [
+        ("Rawline OLED", .neutral, .dark), ("Rawline White", .neutral, .light),
+        ("Rawline Pastel Dark", .pastel, .dark), ("Rawline Pastel Light", .pastel, .light), ("Rawline Grey", .grey, .dark),
+    ]
+
+    private var theme: Binding<Int> {
+        Binding(get: {
+            Self.themes.firstIndex { $0.style.rawValue == style && $0.night.rawValue == night }
+                ?? Self.themes.firstIndex { $0.style.rawValue == style } ?? 0
+        }, set: { index in
+            style = Self.themes[index].style.rawValue
+            night = Self.themes[index].night.rawValue
+        })
+    }
+
     var body: some View {
         Form {
-            Section("Стиль") {
-                Picker("Стиль", selection: $style) {
-                    ForEach(MobileStyle.allCases) { Text($0.title).tag($0.rawValue) }
+            Section("Внешний вид") {
+                Picker("Тема", selection: theme) {
+                    ForEach(Self.themes.indices, id: \.self) { Text(Self.themes[$0].name).tag($0) }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }.mobileRow()
-            Section("Тема") {
-                Picker("Тема", selection: $night) {
-                    ForEach(MobileNight.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }.mobileRow()
-            Section {
-                NavigationLink { MobileLayoutEditorView() } label: { Label("Раскладка главного экрана", systemImage: "rectangle.3.group") }
+                NavigationLink { MobileLayoutEditorView() } label: { Text("Редактировать интерфейс") }
             }.mobileRow()
         }
         .mobileForm()
-        .navigationTitle("Оформление")
+        .navigationTitle("Внешний вид")
     }
 }
 
@@ -292,7 +297,7 @@ struct BackupSettingsView: View {
             Section { NavigationLink("WebDAV") { WebDAVView().mobileForm() } }.mobileRow()
         }
         .mobileForm()
-        .navigationTitle("Резервное копирование")
+        .navigationTitle("Резервное копирование и восстановление")
         .shareSheet($sharing)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .json], allowsMultipleSelection: false) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
@@ -306,19 +311,18 @@ struct BackupSettingsView: View {
 struct AboutView: View {
     var body: some View {
         Form {
+            // RawlineMobile's settings_about: version, core, source and licence.
             Section {
-                LabeledContent("Приложение", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
-                LabeledContent("Ядро", value: RliosCoreVersion())
-                LabeledContent("Go", value: RliosGoVersion())
-            }.mobileRow()
-            Section {
-                Link("Исходный код", destination: URL(string: "https://github.com/ttrroyy/RawlineIOS")!)
-            } footer: {
-                Text("Rawline для iOS — порт RawlineMobile. GPL-3.0.")
+                LabeledContent("Версия", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                LabeledContent("RawlineCore", value: RliosCoreVersion())
+                Link(destination: URL(string: "https://github.com/ttrroyy/RawlineIOS")!) {
+                    LabeledContent("Исходный код", value: "github.com/ttrroyy/RawlineIOS")
+                }
+                LabeledContent("Лицензия", value: "GNU General Public License v3.0")
             }.mobileRow()
         }
         .mobileForm()
-        .navigationTitle("О программе")
+        .navigationTitle("О приложении")
     }
 }
 

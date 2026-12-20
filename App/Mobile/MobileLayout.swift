@@ -7,10 +7,10 @@ enum LayoutPart: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .tiles: return String(localized: "Верхние кнопки")
-        case .chip: return String(localized: "Выбор подписки")
-        case .control: return String(localized: "Кнопка подключения")
-        case .groupHeader: return String(localized: "Заголовок списка")
+        case .tiles: return String(localized: "Плитки")
+        case .chip: return String(localized: "Строка подписки")
+        case .control: return String(localized: "Управление подключением")
+        case .groupHeader: return String(localized: "Заголовок списка подписки")
         }
     }
 }
@@ -156,12 +156,12 @@ struct MobileLayoutEditorView: View {
                     .frame(maxHeight: .infinity)
                 // No instructions on the screen: one link opens the tutorial again.
                 Button { tutorial = true } label: {
-                    Text("Как это работает").font(.geologica(15, .bold)).foregroundStyle(palette.accent)
+                    Text("Обучение").font(.geologica(15, .bold)).foregroundStyle(palette.accent)
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
                 }
             }
         }
-        .navigationTitle("Раскладка главного экрана")
+        .navigationTitle("Редактировать интерфейс")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
@@ -185,10 +185,26 @@ private struct PartFrames: PreferenceKey {
     }
 }
 
+/// The small buttons' frames, each in its own part's space: the parts tremble, and frames taken in the
+/// miniature's space changed every frame, so the miniature was rebuilt under the finger and taps were lost.
+private struct ButtonFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 private extension View {
     func measured(_ key: String) -> some View {
         background(GeometryReader { box in
             Color.clear.preference(key: PartFrames.self, value: [key: box.frame(in: .named("mini"))])
+        })
+    }
+
+    /// A small button's frame in its part's own space ("part.<id>").
+    func buttonFrame(_ part: LayoutPart, _ key: String) -> some View {
+        background(GeometryReader { box in
+            Color.clear.preference(key: ButtonFrames.self, value: ["\(part.rawValue)|\(key)": box.frame(in: .named("part.\(part.rawValue)"))])
         })
     }
 }
@@ -200,6 +216,7 @@ struct LayoutMiniature: View {
     @ObservedObject private var layout = MobileHomeLayout.shared
     @Environment(\.palette) private var palette
     @State private var frames: [String: CGRect] = [:]
+    @State private var buttonFrames: [String: CGRect] = [:]
     @State private var dragged: LayoutPart?
     @State private var fingerY: CGFloat = 0
     @State private var grabY: CGFloat = 0
@@ -208,8 +225,7 @@ struct LayoutMiniature: View {
     @State private var pinch: CGFloat = 1
     @State private var risen: LayoutPart?
 
-    private struct Badge: Identifiable {
-        let id = UUID()
+    private struct Badge {
         let symbol: String
         var lit = false
         var enabled = true
@@ -262,11 +278,13 @@ struct LayoutMiniature: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .coordinateSpace(name: "mini")
         .onPreferenceChange(PartFrames.self) { frames = $0 }
+        .onPreferenceChange(ButtonFrames.self) { buttonFrames = $0 }
         .contentShape(Rectangle())
-        .gesture(holdAndMove)
-        .simultaneousGesture(SpatialTapGesture(count: 2, coordinateSpace: .named("mini")).onEnded { value in
-            if partAt(value.location) == .tiles { withAnimation(.easeInOut(duration: 0.18)) { layout.extendedTiles.toggle() } }
-        })
+        // Every touch lands on the miniature, as RawlineMobile's Miniature: a tap runs the small button under it
+        // (with a margin for a finger), two taps change a part's kind, a hold moves a part, a pinch sizes it.
+        .gesture(SpatialTapGesture(count: 2, coordinateSpace: .named("mini")).onEnded { doubleTap($0.location) }
+            .exclusively(before: SpatialTapGesture(count: 1, coordinateSpace: .named("mini")).onEnded { singleTap($0.location) }))
+        .simultaneousGesture(holdAndMove)
         .animation(.easeInOut(duration: 0.18), value: arrangement)
     }
 
@@ -309,9 +327,10 @@ struct LayoutMiniature: View {
         let index = Double(LayoutPart.allCases.firstIndex(of: part) ?? 0)
         let trembling = dragged == part ? 0 : 0.3 * sin(phase * 4 + index * 1.7)
         return chrome(part, breath: breath)
-            .measured(part.rawValue)
             .scaleEffect(pinched == part ? min(1.15, max(0.85, pinch)) : 1)
             .rotationEffect(.degrees(trembling))
+            // Measured outside the trembling: the frame stays still while the part shakes.
+            .measured(part.rawValue)
             .offset(y: risen == part ? -12 : 0)
             .opacity(dragged == part ? 0 : 1)
             .simultaneousGesture(part == .tiles || part == .control ? pinchGesture(part) : nil)
@@ -327,7 +346,10 @@ struct LayoutMiniature: View {
             .allowsHitTesting(!hiddenChip)
             .padding(EdgeInsets(top: badges.isEmpty ? 8 : 40, leading: 8, bottom: 8, trailing: 8))
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 8) { ForEach(badges) { badge($0) } }.padding(.top, 6).padding(.trailing, 6)
+                HStack(spacing: 8) {
+                    ForEach(Array(badges.enumerated()), id: \.offset) { index, item in badge(item).buttonFrame(part, "b\(index)") }
+                }
+                .padding(.top, 6).padding(.trailing, 6)
             }
             .overlay {
                 // A part that scrolls with the list gives up its own outline for the one round it and the list.
@@ -336,8 +358,7 @@ struct LayoutMiniature: View {
                         .strokeBorder(palette.text.opacity(dragged == part ? 1 : breath), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { if hiddenChip { withAnimation(.easeInOut(duration: 0.18)) { layout.chipHidden = false } } }
+            .coordinateSpace(name: "part.\(part.rawValue)")
     }
 
     private func badges(_ part: LayoutPart) -> [Badge] {
@@ -356,22 +377,69 @@ struct LayoutMiniature: View {
         return out
     }
 
-    /// A small round button of the miniature: an icon on a disc; only a setting that is on lights up.
+    /// A small round button of the miniature: an icon on a disc; only a setting that is on lights up. Its
+    /// action runs from the miniature's tap (actions).
     private func badge(_ badge: Badge) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            badge.action()
-        } label: {
-            Image(systemName: badge.symbol).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(badge.lit ? palette.background : palette.text)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(badge.lit ? palette.accent : palette.solid))
-                .overlay(Circle().strokeBorder(palette.text.opacity(60 / 255)))
-                .padding(6).contentShape(Rectangle()).padding(-6)
+        Image(systemName: badge.symbol).font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(badge.lit ? palette.background : palette.text)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(badge.lit ? palette.accent : palette.solid))
+            .overlay(Circle().strokeBorder(palette.text.opacity(60 / 255)))
+            .opacity(badge.enabled ? 1 : 0.3)
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { if badge.enabled { badge.action() } }
+    }
+
+    /// Every small button with what it does, by its key in buttonFrames.
+    private func actions() -> [String: () -> Void] {
+        var out: [String: () -> Void] = [:]
+        for part in LayoutPart.allCases {
+            for (index, item) in badges(part).enumerated() where item.enabled {
+                out["\(part.rawValue)|b\(index)"] = item.action
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!badge.enabled)
-        .opacity(badge.enabled ? 1 : 0.3)
+        if layout.extendedTiles {
+            for id in MobileHomeLayout.quickTiles { out["tiles|t\(id)"] = { toggleTile(id) } }
+        }
+        return out
+    }
+
+    /// The small button under a point of the miniature, with 8 pt round it for a finger.
+    private func actionAt(_ point: CGPoint) -> (() -> Void)? {
+        for (key, action) in actions() {
+            guard let partID = key.split(separator: "|").first, let part = LayoutPart(rawValue: String(partID)),
+                  layout.visible(part) || part == .chip, let origin = frames[part.rawValue]?.origin,
+                  let local = buttonFrames[key] else { continue }
+            if local.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -8, dy: -8).contains(point) { return action }
+        }
+        return nil
+    }
+
+    private func singleTap(_ point: CGPoint) {
+        guard dragged == nil else { return }
+        if let action = actionAt(point) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+            return
+        }
+        // The subscription taken away comes back with a tap on its place.
+        if layout.chipHidden, frames[LayoutPart.chip.rawValue]?.contains(point) == true {
+            withAnimation(.easeInOut(duration: 0.18)) { layout.chipHidden = false }
+        }
+    }
+
+    private func doubleTap(_ point: CGPoint) {
+        guard dragged == nil, actionAt(point) == nil else { return }
+        if partAt(point) == .tiles { withAnimation(.easeInOut(duration: 0.18)) { layout.extendedTiles.toggle() } }
+    }
+
+    private func toggleTile(_ id: String) {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            var hidden = layout.hiddenTiles
+            if hidden.contains(id) { hidden.remove(id) } else { hidden.insert(id) }
+            layout.hiddenTiles = hidden
+        }
     }
 
     private func toggleScroll(_ part: LayoutPart) {
@@ -529,14 +597,8 @@ struct LayoutMiniature: View {
                 tile("gearshape").frame(maxWidth: .infinity)
                 ForEach(quick, id: \.0) { item in
                     let id = item.0
-                    removable(tile(item.1), removed: layout.hiddenTiles.contains(id)) {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            var hidden = layout.hiddenTiles
-                            if hidden.contains(id) { hidden.remove(id) } else { hidden.insert(id) }
-                            layout.hiddenTiles = hidden
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
+                    removable(tile(item.1), removed: layout.hiddenTiles.contains(id), key: "t\(id)")
+                        .frame(maxWidth: .infinity)
                 }
             }
         } else {
@@ -551,7 +613,7 @@ struct LayoutMiniature: View {
     }
 
     /// A tile with a minus (or, once taken away, a plus) inside its top corner.
-    private func removable(_ view: some View, removed: Bool, action: @escaping () -> Void) -> some View {
+    private func removable(_ view: some View, removed: Bool, key: String) -> some View {
         view
             .opacity(removed ? 0.3 : 1)
             .overlay {
@@ -561,14 +623,11 @@ struct LayoutMiniature: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                Button(action: action) {
-                    Image(systemName: removed ? "plus" : "minus").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(removed ? palette.accent : Color(red: 220 / 255, green: 66 / 255, blue: 61 / 255)))
-                        .padding(8).contentShape(Rectangle()).padding(-8)
-                }
-                .buttonStyle(.plain)
-                .offset(x: 3, y: -3)
+                Image(systemName: removed ? "plus" : "minus").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(removed ? palette.accent : Color(red: 220 / 255, green: 66 / 255, blue: 61 / 255)))
+                    .padding(.top, 3).padding(.trailing, 3)
+                    .buttonFrame(.tiles, key)
             }
     }
 
@@ -609,7 +668,7 @@ struct LayoutMiniature: View {
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.outline))
                 }
             }
-            Text("Маршрутизация: По умолчанию").font(.geologica(12)).foregroundStyle(palette.muted)
+            Text("Маршрутизация: Default").font(.geologica(12)).foregroundStyle(palette.muted)
         }
     }
 
@@ -639,12 +698,15 @@ struct MobileLayoutTutorial: View {
     let done: () -> Void
     @State private var page = 0
 
+    // RawlineMobile's tutorial steps (qmobile_layout_step_*); iOS has no TUN/proxy switches, so the double tap
+    // step speaks of the tiles.
     private let steps: [(String, String, String)] = [
-        ("rectangle.3.group", "Части экрана", "Главный экран состоит из верхних кнопок, выбора группы, кнопки подключения и списка серверов."),
-        ("arrow.up.and.down", "Прокрутка", "Отмеченные части уезжают вместе со списком, остальные всегда на экране."),
-        ("arrow.down.to.line", "Внизу экрана", "Кнопку подключения и выбор группы можно поставить вниз — под палец."),
-        ("eye.slash", "Скрыть выбор группы", "Без него кнопки групп и «+» встают рядом с заголовком списка."),
-        ("arrow.uturn.backward", "Вернуть как было", "Кнопка внизу настроек возвращает раскладку по умолчанию."),
+        ("hand.draw", "Перемещение", "Зажмите и тяните, чтобы переместить"),
+        ("hand.tap", "Двойное нажатие", "Дважды нажмите на плитки, чтобы переключить расширенный и стандартный вид."),
+        ("circle.grid.2x1", "Кнопки на блоке", "Кнопки на блоке: вид и объединение со списком"),
+        ("arrow.up.left.and.arrow.down.right", "Размер", "Сведите или разведите пальцы, чтобы уменьшить или увеличить блок"),
+        ("minus.circle", "Блок подписки", "Минус скрывает блок подписки. Плюс вверху возвращает его."),
+        ("arrow.up.and.down.text.horizontal", "Заголовок списка", "Стрелки на заголовке присоединяют его к списку серверов или отсоединяют."),
     ]
 
     var body: some View {
@@ -668,6 +730,7 @@ struct MobileLayoutTutorial: View {
                 .frame(height: 380)
                 HStack {
                     Button("Пропустить", action: done).foregroundStyle(palette.muted)
+                        .opacity(page == steps.count - 1 ? 0 : 1)
                     Spacer()
                     Button(page == steps.count - 1 ? "Готово" : "Далее") {
                         if page == steps.count - 1 { done() } else { withAnimation { page += 1 } }

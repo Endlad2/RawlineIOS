@@ -8,28 +8,25 @@ import UIKit
 struct OrbView: View {
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.orbPressed) private var pressed
+    @Environment(\.scenePhase) private var scenePhase
     let connected: Bool
     let connecting: Bool
+    var pressed = false
 
     @State private var model = OrbModel()
-    @StateObject private var clock = OrbClock()
 
     var body: some View {
-        // Driven by the screen's own refresh (CADisplayLink, ProMotion included), as RawlineMobile's
-        // postInvalidateOnAnimation. A TimelineView inside the button's label was not ticking: the orb drew only
-        // when the state changed, so connecting jumped between two frames.
-        let now = clock.now
-        Canvas { canvas, size in
-            model.step(now: now, connected: connected, connecting: connecting, pressed: pressed, animated: !reduceMotion)
-            draw(&canvas, size: size, now: now)
+        // Redrawn on every screen refresh (ProMotion included), as RawlineMobile's postInvalidateOnAnimation.
+        // The orb is not a Button's label (OrbButton): SwiftUI kept such a label still, so it drew only when
+        // the state changed.
+        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion || scenePhase != .active)) { context in
+            let now = context.date
+            Canvas { canvas, size in
+                model.step(now: now, connected: connected, connecting: connecting, pressed: pressed, animated: !reduceMotion)
+                draw(&canvas, size: size, now: now)
+            }
         }
         .drawingGroup()
-        .onAppear { clock.running = !reduceMotion }
-        .onDisappear { clock.running = false }
-        .onChange(of: reduceMotion) { clock.running = !$0 }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in clock.running = false }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in clock.running = !reduceMotion }
     }
 
     private func draw(_ canvas: inout GraphicsContext, size: CGSize, now: Date) {
@@ -114,36 +111,6 @@ struct OrbView: View {
     }
 }
 
-/// Ticks once per screen refresh while the orb is on screen; the orb redraws on every tick.
-final class OrbClock: ObservableObject {
-    @Published private(set) var now = Date()
-    private var link: CADisplayLink?
-
-    var running = false {
-        didSet {
-            guard running != oldValue else { return }
-            if running {
-                let link = CADisplayLink(target: Proxy(self), selector: #selector(Proxy.tick))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
-                link.add(to: .main, forMode: .common)
-                self.link = link
-            } else {
-                link?.invalidate()
-                link = nil
-            }
-        }
-    }
-
-    deinit { link?.invalidate() }
-
-    /// The link holds its target strongly; the proxy keeps the clock free to go away with the view.
-    private final class Proxy: NSObject {
-        weak var clock: OrbClock?
-        init(_ clock: OrbClock) { self.clock = clock }
-        @objc func tick() { clock?.now = Date() }
-    }
-}
-
 /// The eased state of the orb, kept across frames.
 final class OrbModel {
     var wave = 0.3, spin = 0.0, lit = 0.0, angle = 0.0, phase = 0.0, press = 1.0
@@ -170,21 +137,43 @@ final class OrbModel {
     }
 }
 
-/// The connect button's press, handed to the orb so only its disc scales (OrbButtonStyle).
-private struct OrbPressedKey: EnvironmentKey { static let defaultValue = false }
+/// The connect button: the orb under the finger, without a Button around it. Down shrinks the disc, a lift
+/// inside it acts, as RawlineMobile's orb press.
+struct OrbButton: View {
+    let connected: Bool
+    let connecting: Bool
+    let enabled: Bool
+    let action: () -> Void
+    @State private var pressed = false
+    @State private var inside = false
+    @State private var moved = false
 
-extension EnvironmentValues {
-    var orbPressed: Bool {
-        get { self[OrbPressedKey.self] }
-        set { self[OrbPressedKey.self] = newValue }
-    }
-}
-
-struct OrbButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .environment(\.orbPressed, configuration.isPressed)
-            .contentShape(Circle())
+    var body: some View {
+        GeometryReader { box in
+            OrbView(connected: connected, connecting: connecting, pressed: pressed)
+                .contentShape(Circle())
+                // Alongside the scroll view's own pan: a finger that moves off is a scroll, not a press.
+                .simultaneousGesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard enabled else { return }
+                        let r = min(box.size.width, box.size.height) / 2
+                        let d = hypot(value.location.x - box.size.width / 2, value.location.y - box.size.height / 2)
+                        if hypot(value.translation.width, value.translation.height) >= 12 { moved = true }
+                        inside = d <= r && !moved
+                        pressed = inside
+                    }
+                    .onEnded { _ in
+                        let act = enabled && inside
+                        pressed = false
+                        inside = false
+                        moved = false
+                        if act { action() }
+                    })
+        }
+        .accessibilityElement()
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(connected || connecting ? "Отключить" : "Подключить")
+        .accessibilityAction { if enabled { action() } }
     }
 }
 
