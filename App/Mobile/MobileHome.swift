@@ -371,12 +371,23 @@ struct MobileHomeView: View {
             if let selected = store.selected {
                 // The subscription, then the server with its flag (RawlineMobile's orb: group and server lines).
                 let group = selected.group.flatMap { g in store.db.subscriptions.first { $0.id.uuidString == g }?.name } ?? String(localized: "Список серверов")
+                // One line, "subscription  ·  server", as RawlineMobile draws it; two lines only when it does not fit.
                 let split = CountryFlags.split(selected.name)
-                Text(group).font(.geologica(13)).foregroundStyle(palette.muted).lineLimit(1)
-                HStack(spacing: 7) {
-                    FlagBadge(flag: split.flag).frame(width: 20, height: 20)
-                    Text(split.rest).font(.geologica(16, .medium)).lineLimit(1)
+                let server = HStack(spacing: 5) {
+                    FlagBadge(flag: split.flag).frame(width: 16, height: 16)
+                    Text(split.rest).foregroundStyle(palette.text).lineLimit(1)
                 }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        Text(group + "  ·  ").foregroundStyle(palette.muted).lineLimit(1).fixedSize()
+                        server.fixedSize()
+                    }
+                    VStack(spacing: 3) {
+                        Text(group).foregroundStyle(palette.muted).lineLimit(1)
+                        server
+                    }
+                }
+                .font(.geologica(15))
                 .padding(.horizontal, 24)
             }
             if connected, let memory {
@@ -482,7 +493,7 @@ struct MobileHomeView: View {
             }
             Menu { routingMenu } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 14)).rotationEffect(.degrees(180))
+                    Image(systemName: "arrow.triangle.branch").font(.system(size: 14))
                     Text(routingText).font(.geologica(14))
                 }
                 .foregroundStyle(palette.muted)

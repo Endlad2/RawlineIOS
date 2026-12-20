@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// RawlineMobile's connect button (MobileOrbArtwork): a disc whose edge is a slow wave, stronger once connected,
 /// with rings travelling out of it; while connecting a bright stroke runs round the edge. Everything eases between
@@ -12,17 +13,23 @@ struct OrbView: View {
     let connecting: Bool
 
     @State private var model = OrbModel()
+    @StateObject private var clock = OrbClock()
 
     var body: some View {
-        // At the screen's own rate (ProMotion included), as RawlineMobile's postInvalidateOnAnimation; drawn
-        // into one Metal layer, so a frame costs the GPU a texture instead of SwiftUI a layer tree.
-        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
-            Canvas(rendersAsynchronously: true) { canvas, size in
-                model.step(now: context.date, connected: connected, connecting: connecting, pressed: pressed, animated: !reduceMotion)
-                draw(&canvas, size: size, now: context.date)
-            }
+        // Driven by the screen's own refresh (CADisplayLink, ProMotion included), as RawlineMobile's
+        // postInvalidateOnAnimation. A TimelineView inside the button's label was not ticking: the orb drew only
+        // when the state changed, so connecting jumped between two frames.
+        let now = clock.now
+        Canvas { canvas, size in
+            model.step(now: now, connected: connected, connecting: connecting, pressed: pressed, animated: !reduceMotion)
+            draw(&canvas, size: size, now: now)
         }
         .drawingGroup()
+        .onAppear { clock.running = !reduceMotion }
+        .onDisappear { clock.running = false }
+        .onChange(of: reduceMotion) { clock.running = !$0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in clock.running = false }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in clock.running = !reduceMotion }
     }
 
     private func draw(_ canvas: inout GraphicsContext, size: CGSize, now: Date) {
@@ -104,6 +111,36 @@ struct OrbView: View {
         power.move(to: CGPoint(x: cx, y: cy - glyph * 1.3))
         power.addLine(to: CGPoint(x: cx, y: cy - glyph * 0.15))
         canvas.stroke(power, with: .color(symbol), style: StrokeStyle(lineWidth: base * 0.055, lineCap: .round))
+    }
+}
+
+/// Ticks once per screen refresh while the orb is on screen; the orb redraws on every tick.
+final class OrbClock: ObservableObject {
+    @Published private(set) var now = Date()
+    private var link: CADisplayLink?
+
+    var running = false {
+        didSet {
+            guard running != oldValue else { return }
+            if running {
+                let link = CADisplayLink(target: Proxy(self), selector: #selector(Proxy.tick))
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
+                link.add(to: .main, forMode: .common)
+                self.link = link
+            } else {
+                link?.invalidate()
+                link = nil
+            }
+        }
+    }
+
+    deinit { link?.invalidate() }
+
+    /// The link holds its target strongly; the proxy keeps the clock free to go away with the view.
+    private final class Proxy: NSObject {
+        weak var clock: OrbClock?
+        init(_ clock: OrbClock) { self.clock = clock }
+        @objc func tick() { clock?.now = Date() }
     }
 }
 

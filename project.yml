@@ -88,6 +88,7 @@ targets:
         UIAppFonts: [Geologica-Regular.ttf, Geologica-Medium.ttf, Geologica-Bold.ttf]
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
