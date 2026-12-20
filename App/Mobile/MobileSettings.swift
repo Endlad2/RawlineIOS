@@ -330,6 +330,7 @@ struct MobileSubscriptionsView: View {
     @State private var url = ""
     @State private var openSwipe: UUID?
     @State private var qr: QRLink?
+    @State private var dragging: UUID?
 
     var body: some View {
         MobileScreen {
@@ -346,6 +347,7 @@ struct MobileSubscriptionsView: View {
                             }
                             .buttonStyle(PressScale())
                         }
+                        .reorderable(sub.id, dragging: $dragging) { store.moveSubscription($0, to: $1) }
                         .contextMenu {
                             Button { Task { await store.update(sub) } } label: { Label("Обновить", systemImage: "arrow.triangle.2.circlepath") }
                             Button(role: .destructive) { store.removeSubscription(sub) } label: { Label("Удалить", systemImage: "trash") }

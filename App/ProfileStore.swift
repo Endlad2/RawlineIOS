@@ -215,6 +215,22 @@ final class ProfileStore: ObservableObject {
         persist()
     }
 
+    /// Drag reordering (RawlineMobile's MobileReorder): the dragged item takes the place of the one under it.
+    func moveProfile(_ id: UUID, to target: UUID) {
+        guard id != target, let from = db.profiles.firstIndex(where: { $0.id == id }),
+              let to = db.profiles.firstIndex(where: { $0.id == target }) else { return }
+        db.profiles.insert(db.profiles.remove(at: from), at: to)
+    }
+
+    func moveSubscription(_ id: UUID, to target: UUID) {
+        guard id != target, let from = db.subscriptions.firstIndex(where: { $0.id == id }),
+              let to = db.subscriptions.firstIndex(where: { $0.id == target }) else { return }
+        db.subscriptions.insert(db.subscriptions.remove(at: from), at: to)
+    }
+
+    /// Saves the order once a drag ends, not on every row it passes.
+    func saveOrder() { persist() }
+
     func removeSubscription(_ sub: Subscription) {
         db.subscriptions.removeAll { $0.id == sub.id }
         db.profiles.removeAll { $0.group == sub.id.uuidString }

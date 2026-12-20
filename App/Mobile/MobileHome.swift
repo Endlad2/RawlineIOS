@@ -38,6 +38,7 @@ struct MobileHomeView: View {
     @State private var sharing: ShareTarget?
     @State private var groupMenu = false
     @State private var openGroupSwipe: UUID?
+    @State private var draggingRow: UUID?
     @State private var groupQR: QRLink?
     @State private var openSwipe: UUID?
     @State private var confirmDelete: StoredProfile?
@@ -77,6 +78,7 @@ struct MobileHomeView: View {
                 if status == .connected, store.settings.stats { stats.start(secret: store.settings.apiSecret) } else { stats.stop() }
             }
             .onAppear {
+                ProfileStoreSaver.store = store
                 if vpn.status == .connected, store.settings.stats { stats.start(secret: store.settings.apiSecret) }
                 if !groupID.isEmpty, subscription == nil { groupID = "" }
             }
@@ -118,22 +120,21 @@ struct MobileHomeView: View {
     /// at the full height on the right. iPad split view narrower than that keeps the phone layout.
     private var wide: Bool { widthClass == .regular || heightClass == .compact }
 
+    /// RawlineMobile's MobileHomeLayout: from the top edge the parts that stay on the screen, the list's title
+    /// (unless it scrolls), then those that scroll away with the list; under the list the bottom parts mirrored.
     private var narrowBody: some View {
-        // RawlineMobile's MobileHomeLayout: the corner buttons, the group picker and the connect control
-        // stand above the list (scrolling with it or not) or at the bottom of the screen.
-        VStack(spacing: 0) {
+        let top = layout.top(wide: false)
+        let headerJoined = layout.scrolls(.groupHeader, wide: false)
+        return VStack(spacing: 0) {
             VStack(spacing: 0) {
-                if !layout.scrolls("tiles") { tilesPart }
-                if !layout.chipBottom, !layout.chipHidden, !layout.scrolls("chip") { chipPart }
-                if !layout.controlBottom, !layout.scrolls("control") { controlPart }
+                ForEach(top.fixed) { homePart($0) }
+                if !headerJoined { groupHeader }
             }
             .padding(.horizontal, 16)
             ScrollView {
                 VStack(spacing: 0) {
-                    if layout.scrolls("tiles") { tilesPart }
-                    if !layout.chipBottom, !layout.chipHidden, layout.scrolls("chip") { chipPart }
-                    if !layout.controlBottom, layout.scrolls("control") { controlPart }
-                    groupHeader
+                    ForEach(top.moving) { homePart($0) }
+                    if headerJoined { groupHeader }
                     rows
                     diagnostics
                     Spacer(minLength: 40)
@@ -141,12 +142,9 @@ struct MobileHomeView: View {
                 .padding(.horizontal, 16)
             }
             .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
-            if layout.controlBottom || (layout.chipBottom && !layout.chipHidden) {
-                VStack(spacing: 0) {
-                    if layout.controlBottom { controlPart }
-                    if layout.chipBottom, !layout.chipHidden { chipPart.padding(.bottom, 8) }
-                }
-                .padding(.horizontal, 16)
+            if !layout.below.isEmpty {
+                VStack(spacing: 0) { ForEach(layout.below) { homePart($0) } }
+                    .padding(.horizontal, 16).padding(.bottom, 8)
             }
         }
     }
@@ -156,27 +154,37 @@ struct MobileHomeView: View {
             GeometryReader { box in
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
-                        tilesPart
-                        if !layout.chipHidden { chipPart }
+                        ForEach(layout.order.filter { !layout.isBottom($0) && layout.visible($0) }) { homePart($0) }
                         Spacer(minLength: 20)
-                        controlPart
                         diagnostics
-                        Spacer(minLength: 20)
+                        ForEach(layout.below) { homePart($0) }
                     }
                     .frame(minHeight: box.size.height)
                 }
             }
             .frame(width: heightClass == .compact ? 300 : 360)
-            ScrollView {
-                VStack(spacing: 0) {
-                    groupHeader
-                    rows
-                    Spacer(minLength: 40)
+            VStack(spacing: 0) {
+                if !layout.scrolls(.groupHeader, wide: true) { groupHeader }
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if layout.scrolls(.groupHeader, wide: true) { groupHeader }
+                        rows
+                        Spacer(minLength: 40)
+                    }
                 }
+                .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
             }
-            .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
         }
         .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder private func homePart(_ part: LayoutPart) -> some View {
+        switch part {
+        case .tiles: tilesPart
+        case .chip: chipPart
+        case .control: controlPart
+        case .groupHeader: groupHeader
+        }
     }
 
     // MARK: parts
@@ -198,7 +206,35 @@ struct MobileHomeView: View {
 
     // MARK: top
 
-    private var topBar: some View {
+    @ViewBuilder private var topBar: some View {
+        if layout.extendedTiles { tileBar } else { cornerBar }
+    }
+
+    /// RawlineMobile's tile bar: settings and the quick tiles left on it, spanning the row.
+    private var tileBar: some View {
+        HStack(spacing: 8) {
+            GlassIconButton(symbol: "gearshape", size: layout.tile, symbolSize: layout.compactTiles ? 20 : 24) { go(.settings) }
+                .frame(maxWidth: .infinity)
+            if !layout.hiddenTiles.contains("route") {
+                Menu { routingMenu } label: { tileLabel("arrow.triangle.branch") }.frame(maxWidth: .infinity)
+            }
+            if !layout.hiddenTiles.contains("groups") {
+                Menu {
+                    Button { Task { await store.updateAll() } } label: { Label("Обновить все подписки", systemImage: "arrow.triangle.2.circlepath") }
+                    Button { go(.subscriptions) } label: { Label("Управление группами", systemImage: "list.bullet.rectangle") }
+                    Button { showingImport = true } label: { Label("Новая подписка", systemImage: "plus") }
+                } label: { tileLabel("list.bullet.rectangle") }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func tileLabel(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: layout.compactTiles ? 20 : 24)).foregroundStyle(palette.text)
+            .frame(maxWidth: .infinity).frame(height: layout.tile).glass(layout.tile / 2)
+    }
+
+    private var cornerBar: some View {
         HStack {
             Menu {
                 Button { go(.routing) } label: { Label("Быстрое переключение маршрутизации", systemImage: "arrow.triangle.branch") }
@@ -268,6 +304,7 @@ struct MobileHomeView: View {
                                  trailing: SubscriptionSwipe.trailing(sub, store: store) { if groupID == sub.id.uuidString { groupID = "" } }) {
                             groupChoice(id: sub.id.uuidString, title: sub.name, count: store.db.profiles.filter { $0.group == sub.id.uuidString }.count)
                         }
+                        .reorderable(sub.id, dragging: $draggingRow) { store.moveSubscription($0, to: $1) }
                     }
                     HStack(spacing: 12) {
                         Button { groupMenu = false; showingImport = true } label: {
@@ -404,8 +441,9 @@ struct MobileHomeView: View {
                 .padding(.leading, 18)
                 .contentShape(Rectangle())
                 // RawlineMobile's MobileSubscriptionSwipe: a sideways swipe on the title moves to the next or
-                // previous subscription, a long press opens its settings, a tap the group picker.
-                .onTapGesture { groupMenu = true }
+                // previous subscription, a long press opens its settings; without the picker on the screen a tap opens
+                // it, with it a double tap opens the subscriptions.
+                .onTapGesture(count: layout.chipHidden ? 1 : 2) { if layout.chipHidden { groupMenu = true } else { go(.subscriptions) } }
                 .onLongPressGesture { if let subscription { go(.subscription(subscription.id)) } }
                 .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
                     let dx = value.translation.width
@@ -560,6 +598,9 @@ struct MobileHomeView: View {
                     .onTapGesture { store.select(profile) }
                     .contextMenu { profileMenu(profile) }
                 }
+                .reorderable(profile.id, dragging: $draggingRow, compatible: { a, b in
+                    pinned.contains(a.uuidString) == pinned.contains(b.uuidString)
+                }) { store.moveProfile($0, to: $1) }
             }
         }
         .padding(.top, 10)
@@ -1040,5 +1081,51 @@ enum SubscriptionSwipe {
             store.removeSubscription(sub)
             removed()
         }]
+    }
+}
+
+/// The one store the reorder drops save to.
+@MainActor
+enum ProfileStoreSaver {
+    static weak var store: ProfileStore?
+    static func save() { store?.saveOrder() }
+}
+
+/// RawlineMobile's MobileReorder on SwiftUI drag and drop: hold a row and move it; the rows give way as it
+/// passes over them, and only between rows that may trade places (pinned with pinned).
+struct ReorderDrop: DropDelegate {
+    let target: UUID
+    @Binding var dragging: UUID?
+    var compatible: (UUID, UUID) -> Bool = { _, _ in true }
+    let move: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = dragging, dragged != target, compatible(dragged, target) else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { move(dragged, target) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        saved()
+        return true
+    }
+
+    var saved: () -> Void = {}
+}
+
+extension View {
+    /// A row that can be held and dragged to a new place in its list.
+    func reorderable(_ id: UUID, dragging: Binding<UUID?>, compatible: @escaping (UUID, UUID) -> Bool = { _, _ in true },
+                     move: @escaping (UUID, UUID) -> Void) -> some View {
+        onDrag {
+            // A drag that ended outside the list left its order unsaved: it is saved when the next one starts.
+            if dragging.wrappedValue != nil { ProfileStoreSaver.save() }
+            dragging.wrappedValue = id
+            return NSItemProvider(object: id.uuidString as NSString)
+        }
+        .onDrop(of: [.text], delegate: ReorderDrop(target: id, dragging: dragging, compatible: compatible, move: move,
+                                                   saved: ProfileStoreSaver.save))
     }
 }
