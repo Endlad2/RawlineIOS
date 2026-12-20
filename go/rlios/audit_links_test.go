@@ -1,6 +1,7 @@
 package rlios
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -64,5 +65,12 @@ func TestAdaptFullConfigTun(t *testing.T) {
 	addr, _ := in["address"].([]any)
 	if in["stack"] != nil || in["auto_route"] != true || in["mtu"] != nil || len(addr) != 2 || in["inet4_address"] != nil {
 		t.Fatalf("%v", in)
+	}
+}
+
+func TestProviderRouteBase64Body(t *testing.T) {
+	body := base64.StdEncoding.EncodeToString([]byte("vless://u@h:1#a\nhapp://routing/add/" + base64.StdEncoding.EncodeToString([]byte(`{"Name":"x","DirectSites":["domain:ru"]}`)) + "\n"))
+	if v := ProviderRouteValue("", body); !strings.HasPrefix(v, "happ://routing/add/") {
+		t.Fatalf("%q", v)
 	}
 }

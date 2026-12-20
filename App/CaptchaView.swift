@@ -131,6 +131,7 @@ private struct CaptchaWebView: UIViewRepresentable {
             WKUserScript(source: Self.intercept, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         if watchToken {
             config.userContentController.add(WeakMessageHandler(context.coordinator), name: "rawlineCaptcha")
+            context.coordinator.handlesMessages = true
         }
         let web = WKWebView(frame: .zero, configuration: config)
         if watchToken {
@@ -144,7 +145,9 @@ private struct CaptchaWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.timer?.invalidate()
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "rawlineCaptcha")
+        if coordinator.handlesMessages {
+            web.configuration.userContentController.removeScriptMessageHandler(forName: "rawlineCaptcha")
+        }
     }
 
     /// The handler the page's frames post the token to, without the content controller keeping the coordinator.
@@ -160,6 +163,7 @@ private struct CaptchaWebView: UIViewRepresentable {
     final class Coordinator {
         let finish: (String) -> Void
         var timer: Timer?
+        var handlesMessages = false
         private var done = false
 
         init(finish: @escaping (String) -> Void) { self.finish = finish }

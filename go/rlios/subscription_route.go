@@ -63,6 +63,12 @@ func ProviderRouteValue(header, body string) string {
 	if header != "" && !strings.EqualFold(header, "off") {
 		return header
 	}
+	// A base64 body is read decoded, as RawlineMobile's ProviderRouting.subscription does.
+	if text := strings.TrimSpace(body); !strings.Contains(text, "://") && !strings.HasPrefix(text, "{") && !strings.HasPrefix(text, "[") {
+		if decoded, ok := decodeBase64(strings.Join(strings.Fields(text), "")); ok && strings.Contains(decoded, "://") {
+			body = decoded
+		}
+	}
 	if m := routingLineRe.FindString(body); m != "" {
 		return strings.TrimSpace(m)
 	}
