@@ -763,7 +763,21 @@ func parseSocks(link, scheme string) (Profile, error) {
 	case "socks4a":
 		version = "4a"
 	}
+	q := u.Query()
+	// socks::ParseFromLink (RawlineMobile Socks.kt): ?version= wins over the scheme; anything but 4 and 4a is 5.
+	if v := strings.ToLower(strings.TrimSpace(q.Get("version"))); q.Has("version") {
+		switch v {
+		case "4", "4a":
+			version = v
+		default:
+			version = "5"
+		}
+	}
 	out := map[string]any{"type": "socks", "server": server, "server_port": port, "version": version}
+	// uot=true or a positive number: UDP over TCP, the core's udp_over_tcp (Socks.build).
+	if uot := strings.TrimSpace(q.Get("uot")); uot == "true" || (uot != "" && uot != "0" && strings.Trim(uot, "0123456789") == "") {
+		out["udp_over_tcp"] = true
+	}
 	if u.User != nil {
 		user := u.User.Username()
 		pass, hasPass := u.User.Password()
