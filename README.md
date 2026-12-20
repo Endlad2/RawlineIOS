@@ -9,7 +9,7 @@
 ![iOS](https://img.shields.io/badge/iOS-24292f?style=flat-square&logo=apple&logoColor=white)
 ![iPadOS](https://img.shields.io/badge/iPadOS-24292f?style=flat-square&logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-24292f?style=flat-square&logo=swift&logoColor=F05138)
-![Go](https://img.shields.io/badge/Go-24292f?style=flat-square&logo=go&logoColor=00ADD8)
+![Go](https://img.shields.io/badge/Go-24292f?style=flat-square&logo=go&logoColor=00ADD8&logoSize=auto)
 [![sing-box](https://img.shields.io/badge/sing--box-24292f?style=flat-square)](https://github.com/SagerNet/sing-box)
 [![Xray](https://img.shields.io/badge/Xray-24292f?style=flat-square)](https://github.com/XTLS/Xray-core)
 [![Telegram](https://img.shields.io/badge/Telegram-%40raw__comm-30363d?style=flat-square&logo=telegram&logoColor=26A5E4&labelColor=24292f)](https://t.me/raw_comm)
