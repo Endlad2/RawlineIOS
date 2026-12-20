@@ -83,10 +83,30 @@ struct ProfileDatabase: Codable {
     var subscriptions: [Subscription] = []
     var selected: UUID?
 
+    /// The file exists but could not be read (the device not unlocked since boot): saving an empty list
+    /// over it would wipe every server, so saves are refused until a load succeeds.
+    private(set) static var unreadable = false
+
     static func load() -> ProfileDatabase {
-        guard let data = try? Data(contentsOf: AppGroup.profilesFile),
-              let db = try? JSONDecoder().decode(ProfileDatabase.self, from: data) else { return ProfileDatabase() }
-        return db
+        let file = AppGroup.profilesFile
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            unreadable = false
+            return ProfileDatabase()
+        }
+        guard let data = try? Data(contentsOf: file) else {
+            unreadable = true
+            return ProfileDatabase()
+        }
+        unreadable = false
+        do {
+            return try JSONDecoder().decode(ProfileDatabase.self, from: data)
+        } catch {
+            // A damaged file is kept aside before the empty list replaces it.
+            let aside = file.deletingLastPathComponent()
+                .appendingPathComponent("profiles.damaged-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.copyItem(at: file, to: aside)
+            return ProfileDatabase()
+        }
     }
 
     func save() throws {

@@ -95,6 +95,8 @@ struct QRScannerView: View {
     @Environment(\.dismiss) private var dismiss
     let onCode: (String) -> Void
     @State private var denied = false
+    /// The camera view is made only once access is granted: a session set up before the answer stays black.
+    @State private var allowed = false
 
     var body: some View {
         NavigationStack {
@@ -106,7 +108,7 @@ struct QRScannerView: View {
                             .multilineTextAlignment(.center)
                     }
                     .padding()
-                } else {
+                } else if allowed {
                     QRCameraView { code in
                         onCode(code)
                         dismiss()
@@ -119,8 +121,10 @@ struct QRScannerView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
             .task {
                 switch AVCaptureDevice.authorizationStatus(for: .video) {
-                case .authorized: denied = false
-                case .notDetermined: denied = !(await AVCaptureDevice.requestAccess(for: .video))
+                case .authorized: allowed = true
+                case .notDetermined:
+                    allowed = await AVCaptureDevice.requestAccess(for: .video)
+                    denied = !allowed
                 default: denied = true
                 }
             }

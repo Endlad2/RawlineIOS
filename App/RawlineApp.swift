@@ -30,7 +30,10 @@ struct RawlineApp: App {
             }
             .environmentObject(vpn)
             .onChange(of: scenePhase) { phase in
-                if phase == .active { Task { await store.autoUpdateSubscriptions() } }
+                if phase == .active {
+                    store.reloadIfUnread()
+                    Task { await store.autoUpdateSubscriptions() }
+                }
                 if phase == .background, !store.db.subscriptions.isEmpty { SubscriptionRefresh.schedule() }
             }
             .onOpenURL { url in

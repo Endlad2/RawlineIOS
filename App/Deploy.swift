@@ -404,6 +404,9 @@ struct DeployRunView: View {
                 }
             }
             .interactiveDismissDisabled(!runner.finished)
+            // A finished run closed with a swipe hands back what it learnt too (host key, PIN, config),
+            // or the next "Сохранить" would write the old server over it.
+            .onDisappear { if runner.finished { onClose(runner.server) } }
             .alert("Новый SSH-сервер", isPresented: Binding(get: { runner.trust != nil }, set: { if !$0 { runner.trust = nil } })) {
                 Button("Доверять") { RliosDeployApproveHost(true); runner.trust = nil }
                 Button("Отмена", role: .cancel) { RliosDeployApproveHost(false); runner.trust = nil }

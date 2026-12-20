@@ -24,7 +24,21 @@ final class ProfileStore: ObservableObject {
     /// Subscriptions being fetched: their refresh arrows turn meanwhile.
     @Published private(set) var updating: Set<UUID> = []
 
+    /// The servers file could not be read when the store loaded (before the first unlock): nothing is saved
+    /// over it until reloadIfUnread() reads it.
+    private var unread = ProfileDatabase.unreadable
+
     init() {
+        upgradeEngines()
+    }
+
+    /// Reads the servers again when the first load could not (the app became active after an unlock).
+    func reloadIfUnread() {
+        guard unread else { return }
+        let fresh = ProfileDatabase.load()
+        guard !ProfileDatabase.unreadable else { return }
+        db = fresh
+        unread = false
         upgradeEngines()
     }
 
@@ -405,6 +419,7 @@ final class ProfileStore: ObservableObject {
     }
 
     private func persist() {
+        guard !unread else { return }
         do { try db.save() } catch { message = error.localizedDescription }
         objectWillChange.send()
     }

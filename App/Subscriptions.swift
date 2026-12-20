@@ -101,7 +101,8 @@ enum SubscriptionRefresh {
             let work = Task { @MainActor in
                 // The store the UI uses: a second one would overwrite its changes in profiles.json.
                 let store = ProfileStore.shared
-                await store.autoUpdateSubscriptions()
+                store.reloadIfUnread()
+                if !ProfileDatabase.unreadable { await store.autoUpdateSubscriptions() }
                 task.setTaskCompleted(success: true)
             }
             task.expirationHandler = { work.cancel() }
