@@ -545,7 +545,7 @@ struct MobileHomeView: View {
                 ] : []) + [
                     SwipeAction(symbol: "gauge.with.dots.needle.33percent", color: Color(red: 36 / 255, green: 171 / 255, blue: 85 / 255)) { testingServer = profile },
                     SwipeAction(symbol: "globe", color: Color(red: 78 / 255, green: 110 / 255, blue: 171 / 255)) { store.ipTest(profile) },
-                    SwipeAction(symbol: "arrowshape.turn.up.right", color: Color(red: 60 / 255, green: 132 / 255, blue: 190 / 255), choices: { shareChoices(profile) }),
+                    SwipeAction.sharing(symbol: "arrowshape.turn.up.right", color: Color(red: 60 / 255, green: 132 / 255, blue: 190 / 255), choices: { shareChoices(profile) }),
                 ], trailing: [
                     SwipeAction(symbol: pinned.contains(profile.id.uuidString) ? "pin.slash" : "pin", color: Color(red: 201 / 255, green: 140 / 255, blue: 40 / 255)) { togglePin(profile) },
                     // Deleted at once, as on Android: the swipe and the button are already two steps.
@@ -789,8 +789,11 @@ struct SwipeAction: Identifiable {
         self.symbol = symbol; self.color = color; self.run = run
     }
 
-    init(symbol: String, color: Color, choices: @escaping () -> [SwipeAction]) {
-        self.symbol = symbol; self.color = color; self.choices = choices
+    /// A button whose press shows choices; a static function, so a trailing closure always means `run`.
+    static func sharing(symbol: String, color: Color, choices: @escaping () -> [SwipeAction]) -> SwipeAction {
+        var action = SwipeAction(symbol: symbol, color: color, run: {})
+        action.choices = choices
+        return action
     }
 
     /// One way to share: an icon over a short label on the purple of the Android choices.
@@ -1029,7 +1032,7 @@ enum SubscriptionSwipe {
     }
 
     static func leading(_ sub: Subscription, store: ProfileStore, qr: @escaping (QRLink) -> Void) -> [SwipeAction] {
-        [SwipeAction(symbol: "doc.on.doc", color: shareColor, choices: { share(sub, store: store, qr: qr) })]
+        [SwipeAction.sharing(symbol: "doc.on.doc", color: shareColor, choices: { share(sub, store: store, qr: qr) })]
     }
 
     static func trailing(_ sub: Subscription, store: ProfileStore, removed: @escaping () -> Void = {}) -> [SwipeAction] {
