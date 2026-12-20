@@ -35,36 +35,84 @@ struct ProfileRow: View {
 }
 
 struct LogView: View {
-    @State private var text = ""
+    @State private var lines: [LogTail.Line] = []
+    @State private var loading = true
+    @State private var sharing: ShareTarget?
 
     @Environment(\.palette) private var palette
 
     var body: some View {
         // Opened from the home screen's menu or settings, inside their navigation (RawlineMobile's LogcatFragment).
-        ScrollView {
-            Text(text.isEmpty ? "Журнал пуст" : text)
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(palette.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        // Only the log's tail, read off the main thread and drawn line by line on demand: the whole file in one
+        // text view froze the app for seconds and could run it out of memory.
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(lines) { line in
+                        Text(line.text)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(color(line.text))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .id(line.id)
+                    }
+                }
                 .padding()
-                .textSelection(.enabled)
+            }
+            .onChange(of: lines.count) { _ in
+                if let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            }
+        }
+        .overlay {
+            if loading { ProgressView() } else if lines.isEmpty { Text("Журнал пуст").foregroundStyle(palette.muted) }
         }
         .background(palette.background.ignoresSafeArea())
         .navigationTitle("Журнал")
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            Button { reload() } label: { Image(systemName: "arrow.clockwise") }
+            Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
             Button { sharing = Diagnostics.export().map(ShareTarget.init) } label: { Image(systemName: "stethoscope") }
                 .accessibilityLabel("Экспорт диагностики")
         }
         .sheet(item: $sharing) { ShareSheet(url: $0.url) }
-        .onAppear(perform: reload)
+        .task { await reload() }
     }
 
-    @State private var sharing: ShareTarget?
+    private func color(_ text: String) -> Color {
+        if text.contains("ERROR") || text.contains("FATAL") || text.contains("error") { return palette.bad }
+        if text.contains("WARN") || text.contains("warn") { return Color.orange }
+        return palette.text
+    }
 
-    private func reload() {
-        text = (try? String(contentsOf: AppGroup.tunnelLogFile, encoding: .utf8)) ?? ""
+    private func reload() async {
+        loading = true
+        let url = AppGroup.tunnelLogFile
+        lines = await Task.detached(priority: .userInitiated) { LogTail.read(url) }.value
+        loading = false
+    }
+}
+
+/// The last part of a log file, as lines: at most 512 KB from its end and 4000 lines, each cut at 2000 characters.
+enum LogTail {
+    struct Line: Identifiable {
+        let id: Int
+        let text: String
+    }
+
+    static func read(_ url: URL, bytes: UInt64 = 512 * 1024, maxLines: Int = 4000) -> [Line] {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let start = size > bytes ? size - bytes : 0
+        try? handle.seek(toOffset: start)
+        guard let data = try? handle.readToEnd(), !data.isEmpty else { return [] }
+        var all = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        // Started mid-file: the first line is a piece of one.
+        if start > 0, !all.isEmpty { all.removeFirst() }
+        while let last = all.last, last.isEmpty { all.removeLast() }
+        return all.suffix(maxLines).enumerated().map { index, line in
+            Line(id: index, text: line.count > 2000 ? String(line.prefix(2000)) + "…" : String(line))
+        }
     }
 }
 

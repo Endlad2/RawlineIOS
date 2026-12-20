@@ -856,7 +856,9 @@ struct SwipeRow<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @State private var offset: CGFloat = 0
     @State private var choices: [Action]?
-    @GestureState private var drag: CGFloat = 0
+    @State private var drag: CGFloat = 0
+    /// Decided at the drag's first move: sideways swipes the row, anything else is the list's scroll.
+    @State private var sideways: Bool?
 
     private let button: CGFloat = 62
     /// RawlineMobile's settle: 280 ms on PathInterpolator(.2, 0, .15, 1).
@@ -892,17 +894,25 @@ struct SwipeRow<Content: View>: View {
             }
             content()
                 .offset(x: x)
-                .gesture(DragGesture(minimumDistance: 18)
-                    .updating($drag) { value, state, _ in
-                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                // Simultaneous, so the list under the row always keeps its vertical scroll.
+                .simultaneousGesture(DragGesture(minimumDistance: 12)
+                    .onChanged { value in
+                        if sideways == nil {
+                            sideways = abs(value.translation.width) > abs(value.translation.height) * 1.3
+                        }
+                        guard sideways == true else { return }
                         var t = value.translation.width
                         if shownLeading.isEmpty, offset + t > 0 { t = -offset }
                         if trailing.isEmpty, offset + t < 0 { t = -offset }
-                        state = t
+                        drag = t
                     }
-                    .onEnded { value in
-                        let total = offset + value.translation.width
+                    .onEnded { _ in
+                        let wasSideways = sideways == true
+                        sideways = nil
+                        guard wasSideways else { return }
+                        let total = offset + drag
                         withAnimation(settle) {
+                            drag = 0
                             if total > leftWidth * 0.35, !shownLeading.isEmpty { offset = leftWidth; open = id }
                             else if total < -rightWidth * 0.4, !trailing.isEmpty { offset = -rightWidth; open = id }
                             else { close() }
@@ -921,6 +931,7 @@ struct SwipeRow<Content: View>: View {
 
     private func close() {
         offset = 0
+        drag = 0
         choices = nil
     }
 

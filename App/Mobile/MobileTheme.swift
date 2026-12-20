@@ -157,6 +157,7 @@ struct MobileThemed: ViewModifier {
             // Grey is always dark; otherwise the chosen theme, or the system's when it follows the system.
             .preferredColorScheme(palette.grey ? .dark : night.scheme)
             .tint(palette.accent)
+            .toggleStyle(MobileToggleStyle())
             .font(.geologica(16))
     }
 }
@@ -384,5 +385,52 @@ enum CountryFlags {
               let image = UIImage(contentsOfFile: url.path) else { return nil }
         cache.setObject(image, forKey: code as NSString)
         return image
+    }
+}
+
+/// RawlineMobile's new-style switch (mobile_switch_track_new, mobile_switch_thumb_drop): a glass track in a thin
+/// rim that fills and lights with the accent when on, and a raised drop for a knob, lit from the top left.
+/// The system switch took the accent, which in the neutral palettes is the text colour: a white knob on a white
+/// track, on and off hard to tell apart.
+struct MobileToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration)
+    }
+
+    private struct Row: View {
+        let configuration: Configuration
+        @Environment(\.palette) private var palette
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let on = configuration.isOn
+            HStack {
+                configuration.label
+                Spacer(minLength: 12)
+                ZStack(alignment: on ? .trailing : .leading) {
+                    Capsule()
+                        .fill(on ? palette.accent.opacity(0.22) : palette.muted.opacity(0.08))
+                        .overlay(Capsule().fill(LinearGradient(colors: [.white.opacity(0.18), .clear, .black.opacity(0.12)],
+                                                               startPoint: .top, endPoint: .bottom)))
+                        .overlay(Capsule().strokeBorder(on ? palette.accent.opacity(0.75) : palette.muted.opacity(0.45), lineWidth: 1))
+                        .frame(width: 50, height: 30)
+                    Circle()
+                        .fill(palette.text.opacity(on ? 1 : 0.7))
+                        .overlay(Circle().fill(LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .center, endPoint: .bottom)))
+                        .overlay(Circle().fill(RadialGradient(colors: [.white.opacity(0.45), .clear], center: UnitPoint(x: 0.3, y: 0.25),
+                                                              startRadius: 0, endRadius: 10)))
+                        .frame(width: 22, height: 22)
+                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                        .padding(.horizontal, 4)
+                }
+                .opacity(enabled ? 1 : 0.4)
+                .animation(.spring(response: 0.28, dampingFraction: 0.72), value: on)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { if enabled { configuration.isOn.toggle() } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(on ? Text("включено") : Text("выключено"))
+        }
     }
 }
