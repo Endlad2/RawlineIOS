@@ -219,6 +219,7 @@ struct SubscriptionSettingsView: View {
 /// RawlineMobile's account lab: the VK and MAX accounts relay profiles take TURN from.
 struct AccountLabView: View {
     @Environment(\.palette) private var palette
+    @State private var refresh = 0
 
     var body: some View {
         MobileScreen {
@@ -226,13 +227,17 @@ struct AccountLabView: View {
                 VStack(spacing: 12) {
                     NavigationLink { VKAccountsView().mobileForm() } label: {
                         MobileMenuRow(symbol: "person.crop.circle", title: "Аккаунты VK",
-                                      subtitle: VKAccountStore.linked.isEmpty ? String(localized: "не привязаны") : String(localized: "привязано: \(VKAccountStore.linked.count)"))
+                                      subtitle: VKAccountStore.linked.isEmpty ? String(localized: "нет") : String(localized: "аккаунтов: \(VKAccountStore.linked.count)"))
                     }
                     NavigationLink { MAXAccountView().mobileForm() } label: {
                         MobileMenuRow(symbol: "person.2.circle", title: "Аккаунты MAX",
-                                      subtitle: MAXAccountStore.shared.linkedSlots.isEmpty ? String(localized: "не привязаны") : String(localized: "привязано: \(MAXAccountStore.shared.linkedSlots.count)"))
+                                      subtitle: MAXAccountStore.shared.linkedSlots.isEmpty ? String(localized: "нет") : String(localized: "аккаунтов: \(MAXAccountStore.shared.linkedSlots.count)"))
                     }
+                    Text("Профиль аккаунтов").font(.geologica(13, .medium)).foregroundStyle(palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                    AccountTransferSection(refresh: $refresh)
                 }
+                .id(refresh)
                 .buttonStyle(PressScale())
                 .padding(16)
             }

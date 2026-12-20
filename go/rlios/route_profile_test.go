@@ -98,3 +98,24 @@ func TestRelayImportDefaults(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+func TestBindProbeToInterface(t *testing.T) {
+	run := RunConfig{
+		Core: map[string]any{"route": map[string]any{}, "dns": map[string]any{"servers": []any{}}},
+		Xray: map[string]any{"outbounds": []any{map[string]any{"tag": "probe-0", "streamSettings": map[string]any{"network": "xhttp"}}}},
+	}
+	bindProbeToInterface(&run, "en0")
+	if run.Core["route"].(map[string]any)["default_interface"] != "en0" {
+		t.Fatal("route not bound")
+	}
+	out := run.Xray["outbounds"].([]any)[0].(map[string]any)
+	stream := out["streamSettings"].(map[string]any)
+	if stream["network"] != "xhttp" || stream["sockopt"].(map[string]any)["interface"] != "en0" {
+		t.Fatal(stream)
+	}
+	empty := RunConfig{Core: map[string]any{"route": map[string]any{}}}
+	bindProbeToInterface(&empty, "")
+	if _, set := empty.Core["route"].(map[string]any)["default_interface"]; set {
+		t.Fatal("bound without an interface")
+	}
+}

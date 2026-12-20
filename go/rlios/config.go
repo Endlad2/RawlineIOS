@@ -474,5 +474,6 @@ func buildProbeConfig(profiles []Profile, settings Settings, native bool) (RunCo
 		run.Xray = x
 		run.XrayDNSStrategy = xrayDomainStrategy(settings.IPv6)
 	}
+	bindProbeToInterface(&run, currentProbeInterface())
 	return run, skipped, nil
 }

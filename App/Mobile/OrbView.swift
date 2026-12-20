@@ -7,26 +7,30 @@ import SwiftUI
 struct OrbView: View {
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.orbPressed) private var pressed
     let connected: Bool
     let connecting: Bool
-    var pressed = false
 
     @State private var model = OrbModel()
 
     var body: some View {
+        // At the screen's own rate (ProMotion included), as RawlineMobile's postInvalidateOnAnimation; drawn
+        // into one Metal layer, so a frame costs the GPU a texture instead of SwiftUI a layer tree.
         TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
-            Canvas { canvas, size in
-                model.step(now: context.date, connected: connected, connecting: connecting, animated: !reduceMotion)
+            Canvas(rendersAsynchronously: true) { canvas, size in
+                model.step(now: context.date, connected: connected, connecting: connecting, pressed: pressed, animated: !reduceMotion)
                 draw(&canvas, size: size, now: context.date)
             }
         }
+        .drawingGroup()
     }
 
     private func draw(_ canvas: inout GraphicsContext, size: CGSize, now: Date) {
         let m = model
         let cx = size.width / 2, cy = size.height / 2
         // The disc: about 107 pt across in a 220 pt square, as on a 1080 px Android screen.
-        let base = min(size.width, size.height) * 0.245 * (pressed ? 0.95 : 1)
+        // Only the disc gives under the finger (RawlineMobile: pressScale 0.92), the rest stays put.
+        let base = min(size.width, size.height) * 0.245 * m.press
         let ink = palette.text
         let day = palette.light
 
@@ -105,7 +109,7 @@ struct OrbView: View {
 
 /// The eased state of the orb, kept across frames.
 final class OrbModel {
-    var wave = 0.3, spin = 0.0, lit = 0.0, angle = 0.0, phase = 0.0
+    var wave = 0.3, spin = 0.0, lit = 0.0, angle = 0.0, phase = 0.0, press = 1.0
     private var last: Date?
 
     private func ease(_ value: Double, _ target: Double, _ dt: Double, _ ms: Double) -> Double {
@@ -113,16 +117,37 @@ final class OrbModel {
         return abs(next - target) < 0.004 ? target : next
     }
 
-    func step(now: Date, connected: Bool, connecting: Bool, animated: Bool) {
+    func step(now: Date, connected: Bool, connecting: Bool, pressed: Bool, animated: Bool) {
         let dt = last.map { min(100, max(1, now.timeIntervalSince($0) * 1000)) } ?? 8
         last = now
         let waveTo = connected ? 1.0 : connecting ? 0.6 : 0.3
         let spinTo = connecting ? 1.0 : 0
         let litTo = connected || connecting ? 1.0 : 0
-        guard animated else { wave = waveTo; spin = spinTo; lit = litTo; return }
+        let pressTo = pressed ? 0.92 : 1.0
+        guard animated else { wave = waveTo; spin = spinTo; lit = litTo; press = pressTo; return }
         wave = ease(wave, waveTo, dt, 320); spin = ease(spin, spinTo, dt, 240); lit = ease(lit, litTo, dt, 260)
+        // Down in about 90 ms, back in about 150 ms, decelerating (RawlineMobile's press animator).
+        press = ease(press, pressTo, dt, pressed ? 30 : 50)
         angle = (angle + dt * (0.14 + 0.24 * spin)).truncatingRemainder(dividingBy: 360)
         phase = (phase + dt * (0.00035 + 0.001 * spin)).truncatingRemainder(dividingBy: 2 * .pi)
+    }
+}
+
+/// The connect button's press, handed to the orb so only its disc scales (OrbButtonStyle).
+private struct OrbPressedKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    var orbPressed: Bool {
+        get { self[OrbPressedKey.self] }
+        set { self[OrbPressedKey.self] = newValue }
+    }
+}
+
+struct OrbButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.orbPressed, configuration.isPressed)
+            .contentShape(Circle())
     }
 }
 

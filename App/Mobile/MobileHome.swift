@@ -150,7 +150,6 @@ struct MobileHomeView: View {
             Text(state.text).font(.geologica(12)).monospacedDigit()
                 .foregroundStyle(state.error.isEmpty ? palette.muted : palette.bad)
         }
-        if let memory { Text(memory.text).font(.geologica(12)).monospacedDigit().foregroundStyle(palette.muted).padding(.top, 4) }
     }
 
     // MARK: top
@@ -267,21 +266,36 @@ struct MobileHomeView: View {
             Button(action: toggle) {
                 OrbView(connected: connected, connecting: connecting).frame(width: layout.orbSize, height: layout.orbSize)
             }
-            .buttonStyle(PressScale())
+            .buttonStyle(OrbButtonStyle())
             .disabled(store.selected == nil || store.selected?.supported == false)
             .padding(.top, 10)
             .padding(.bottom, -layout.orbSize * 0.16)
             Text(connected ? String(localized: "Подключено") : connecting ? vpn.status.title : String(localized: "Нажмите, чтобы подключиться"))
                 .font(.geologica(16)).foregroundStyle(palette.muted)
+                .contentTransition(.opacity)
+                .id(vpn.status)
+                .transition(.opacity)
             if connected, let since = vpn.connectedDate {
                 TimelineView(.periodic(from: since, by: 1)) { context in
                     Text(Self.elapsed(context.date.timeIntervalSince(since))).font(.geologica(21, .bold)).monospacedDigit()
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             if let selected = store.selected {
+                // The subscription, then the server with its flag (RawlineMobile's orb: group and server lines).
                 let group = selected.group.flatMap { g in store.db.subscriptions.first { $0.id.uuidString == g }?.name } ?? String(localized: "Список серверов")
-                (Text(group).foregroundColor(palette.muted) + Text("  ·  ").foregroundColor(palette.muted) + Text(CountryFlags.split(selected.name).rest))
-                    .font(.geologica(15)).lineLimit(2).multilineTextAlignment(.center)
+                let split = CountryFlags.split(selected.name)
+                Text(group).font(.geologica(13)).foregroundStyle(palette.muted).lineLimit(1)
+                HStack(spacing: 7) {
+                    FlagBadge(flag: split.flag).frame(width: 20, height: 20)
+                    Text(split.rest).font(.geologica(16, .medium)).lineLimit(1)
+                }
+                .padding(.horizontal, 24)
+            }
+            if connected, let memory {
+                Label(memory.text, systemImage: "cpu")
+                    .labelStyle(TightLabel())
+                    .font(.geologica(12)).monospacedDigit().foregroundStyle(palette.muted)
             }
             if connected, store.selected?.type == "urltest" {
                 Button { go(.autoSelect) } label: {
@@ -292,6 +306,8 @@ struct MobileHomeView: View {
             }
         }
         .frame(maxWidth: .infinity)
+        // The caption, the timer and the memory line fade in and out with the state, as the orb eases.
+        .animation(.easeInOut(duration: 0.25), value: vpn.status)
     }
 
     static func elapsed(_ t: TimeInterval) -> String {
@@ -492,19 +508,22 @@ struct MobileHomeView: View {
             Button { sharingQR = profile } label: { Label("QR-код", systemImage: "qrcode") }
         }
         if VKAccountChoice.teamsTypes.contains(profile.type) {
+            // Which lab account the profile runs on (RawlineMobile: the account picked in the profile).
+            let chosen = VKAccountChoice.slot(for: profile)
             Menu {
-                Button("Как в профиле (аккаунт или хеши)") { VKAccountChoice.set(nil, for: profile) }
-                Button("VK Teams — гостевые звонки") { VKAccountChoice.set(0, for: profile) }
+                choice("Как в профиле (первый аккаунт или хеши)", chosen == nil) { VKAccountChoice.set(nil, for: profile) }
+                choice("VK Teams — гостевые звонки", chosen == 0) { VKAccountChoice.set(0, for: profile) }
                 ForEach(VKAccountStore.linked, id: \.slot) { account in
-                    Button(account.title) { VKAccountChoice.set(account.slot, for: profile) }
+                    choice("Слот \(account.slot): \(account.title)", chosen == account.slot) { VKAccountChoice.set(account.slot, for: profile) }
                 }
-            } label: { Label("Звонки VK", systemImage: "person.crop.circle") }
+            } label: { Label("Аккаунт VK", systemImage: "person.crop.circle") }
         }
-        if profile.json.contains("\"account\":\"max\""), MAXAccountStore.shared.linkedSlots.count > 1 {
+        if profile.json.contains("\"account\":\"max\""), !MAXAccountStore.shared.linkedSlots.isEmpty {
+            let chosen = MAXAccountChoice.slot(for: profile)
             Menu {
-                Button("Первый привязанный") { MAXAccountChoice.set(nil, for: profile) }
+                choice("Первый аккаунт", chosen == nil) { MAXAccountChoice.set(nil, for: profile) }
                 ForEach(MAXAccountStore.shared.linkedSlots, id: \.self) { slot in
-                    Button("MAX \(slot): группа \(MAXAccountStore.shared.bindings[slot]?.group ?? "")") { MAXAccountChoice.set(slot, for: profile) }
+                    choice("MAX \(slot): группа \(MAXAccountStore.shared.bindings[slot]?.group ?? "")", chosen == slot) { MAXAccountChoice.set(slot, for: profile) }
                 }
             } label: { Label("Аккаунт MAX", systemImage: "person.2.circle") }
         }
@@ -512,6 +531,12 @@ struct MobileHomeView: View {
             Label(pinned.contains(profile.id.uuidString) ? "Открепить" : "Закрепить", systemImage: "pin")
         }
         Button(role: .destructive) { confirmDelete = profile } label: { Label("Удалить", systemImage: "trash") }
+    }
+
+    private func choice(_ title: String, _ current: Bool, _ pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            if current { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 
     private func togglePin(_ profile: StoredProfile) {
@@ -640,15 +665,7 @@ struct ServerRow: View {
         return Color(red: 0xE5 / 255, green: 0x39 / 255, blue: 0x35 / 255)
     }
 
-    @ViewBuilder private func badge(_ flag: String?) -> some View {
-        if let flag, let code = CountryFlags.code(flag), let image = CountryFlags.image(code) {
-            Image(uiImage: image).resizable().scaledToFill().clipShape(Circle())
-        } else if let flag {
-            Text(flag).font(.system(size: 22))
-        } else {
-            Image(systemName: "globe").font(.system(size: 22, weight: .light)).foregroundStyle(palette.muted)
-        }
-    }
+    private func badge(_ flag: String?) -> some View { FlagBadge(flag: flag) }
 
     /// RawlineMobile's displayProtocol names.
     static func protocolName(_ type: String) -> String {
@@ -685,25 +702,48 @@ struct SwipeRow<Content: View>: View {
 
     private let button: CGFloat = 62
 
+    private var leftWidth: CGFloat { CGFloat(leading.count) * (button + 6) }
+    private var rightWidth: CGFloat { CGFloat(trailing.count) * (button + 6) }
+
+    /// The row's position: within the action buttons' width, with a short rubber band past it.
+    private var x: CGFloat {
+        let raw = offset + drag
+        if raw > leftWidth { return leftWidth + (raw - leftWidth) * 0.2 }
+        if raw < -rightWidth { return -rightWidth + (raw + rightWidth) * 0.2 }
+        return raw
+    }
+
     var body: some View {
         ZStack {
-            HStack(spacing: 6) {
-                ForEach(leading) { action in actionButton(action) }
-                Spacer()
-                ForEach(trailing) { action in actionButton(action) }
+            // Each side's buttons show only in the strip the row uncovers: the row's glass is translucent.
+            if !leading.isEmpty {
+                HStack(spacing: 6) { ForEach(leading) { action in actionButton(action) } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(x > 0 ? min(1, x / leftWidth) : 0)
+                    .mask(alignment: .leading) { Rectangle().frame(width: max(0, x)) }
             }
-            .opacity(offset == 0 && drag == 0 ? 0 : 1)
+            if !trailing.isEmpty {
+                HStack(spacing: 6) { ForEach(trailing) { action in actionButton(action) } }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .opacity(x < 0 ? min(1, -x / rightWidth) : 0)
+                    .mask(alignment: .trailing) { Rectangle().frame(width: max(0, -x)) }
+            }
             content()
-                .offset(x: offset + drag)
+                .offset(x: x)
                 .gesture(DragGesture(minimumDistance: 18)
                     .updating($drag) { value, state, _ in
-                        if abs(value.translation.width) > abs(value.translation.height) { state = value.translation.width }
+                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                        var t = value.translation.width
+                        if leading.isEmpty, offset + t > 0 { t = -offset }
+                        if trailing.isEmpty, offset + t < 0 { t = -offset }
+                        state = t
                     }
                     .onEnded { value in
                         let total = offset + value.translation.width
-                        let left = CGFloat(leading.count) * (button + 6), right = CGFloat(trailing.count) * (button + 6)
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                            if total > left / 2 { offset = left; open = id } else if total < -right / 2 { offset = -right; open = id } else { offset = 0 }
+                            if total > leftWidth / 2, !leading.isEmpty { offset = leftWidth; open = id }
+                            else if total < -rightWidth / 2, !trailing.isEmpty { offset = -rightWidth; open = id }
+                            else { offset = 0 }
                         }
                     })
         }
@@ -792,5 +832,28 @@ struct ImportSheets: ViewModifier {
                 }
                 Button("Отмена", role: .cancel) {}
             }
+    }
+}
+
+/// A server's flag as a round picture (flag-icons), the emoji when there is no picture, else a globe.
+struct FlagBadge: View {
+    @Environment(\.palette) private var palette
+    let flag: String?
+
+    var body: some View {
+        GeometryReader { box in
+            let side = min(box.size.width, box.size.height)
+            Group {
+                if let flag, let code = CountryFlags.code(flag), let image = CountryFlags.image(code) {
+                    Image(uiImage: image).resizable().scaledToFill().clipShape(Circle())
+                } else if let flag {
+                    Text(flag).font(.system(size: side * 0.75))
+                } else {
+                    Image(systemName: "globe").font(.system(size: side * 0.75, weight: .light)).foregroundStyle(palette.muted)
+                }
+            }
+            .frame(width: side, height: side)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }

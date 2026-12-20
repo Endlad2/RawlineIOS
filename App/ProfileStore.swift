@@ -34,6 +34,11 @@ final class ProfileStore: ObservableObject {
     /// subscription URL is added as a subscription and fetched.
     func importText(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An accounts profile is imported only in the account lab.
+        if trimmed.hasPrefix("{"), trimmed.contains("\"rawline_accounts\"") {
+            message = "Это профиль аккаунтов VK и MAX: импортируйте его в Настройки → Лаборатория аккаунтов"
+            return
+        }
         // happ://, incy:// and ssconnect.app links, encrypted ones included (rlios subscription.go).
         var providerError: NSError?
         let provider = RliosOpenProviderLink(trimmed, &providerError)

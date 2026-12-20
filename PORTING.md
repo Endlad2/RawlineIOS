@@ -152,8 +152,8 @@ sing-box и Xray с ними собираются, CI проверяет кон�
 
 | Функция | Android | iOS: план | Этап |
 |---|---|---|---|
-| Вход VK (OAuth, токен) | `bg/carrier/VkRelayLogin.kt`, `VkRelayOAuth.kt`, `VkTokenRequest.kt`, `ui/VkRelayActivity.kt` | ✅ `App/VKAccount.swift`: m.vk.ru в WKWebView, затем окно OAuth в той же сессии; токен в Keychain; при подключении — свежий токен (цепочка OAuth без окна по сохранённой сессии) | 5 |
-| MAX аккаунт | `bg/carrier/MaxAccount.kt`, `ui/MaxLoginActivity.kt` | ✅ `App/MAXAccount.swift`: web.max.ru в WKWebView (только MAX и VK ID), токен, группа, устройство сессии и UA в Keychain; MRTT на MAX → `turn_account` provider max; один слот | 5 |
+| Аккаунты VK | `bg/carrier/VkRelayLogin.kt`, `VkRelayOAuth.kt`, `AccountLab.kt` | ✅ `App/VKAccount.swift` + `App/AccountTransfer.swift`: входа в приложении нет — аккаунты импортируются профилем аккаунтов (JSON, `docs/accounts-import.md`) только в «Лаборатории аккаунтов»; 9 слотов в Keychain; в меню профиля выбирается аккаунт (или VK Teams), без выбора — первый | 5 |
+| Аккаунты MAX | `bg/carrier/MaxAccount.kt`, `AccountLab.kt` | ✅ `App/MAXAccount.swift`: тот же профиль аккаунтов (токен, группа, устройство, UA), 9 слотов в Keychain; аккаунт выбирается в меню профиля MRTT; MRTT на MAX → `turn_account` provider max | 5 |
 | Капча VK (headless + ручная) | `HeadlessCaptcha.kt`, `CarrierCaptchaBridge.kt`, `ui/MobileCaptchaController.kt`, `CaptchaAutoScripts.kt` | ✅ ручная: WKWebView в приложении (VK: success_token, OpenFlux: куки), локальное уведомление из расширения, когда приложение в фоне; автопопытка (нажатие «Я не робот» с паузами оригинала) в окне капчи приложения, слайдер — пользователю. ⛔ скрытый WebView в процессе туннеля: WebKit не помещается в лимит памяти Network Extension | 4–5 |
 | TURN-аккаунты, пул, ротация | `TurnAccountHelper.kt`, `CarrierPool.kt`, `NativeSessionPolicy.kt` | 🟡 VK Teams (гостевые звонки) для MRTT, qWDTT, WDTT Plus, FreeTurn — выбор в меню профиля «Звонки VK»; аккаунт VK по слотам. сессионная политика (`session_policy.go`, порт NativeSessionPolicy): фатальные отказы сервера останавливают транспорт с понятной причиной, при недоступном звонке qWDTT перезапускается со следующего хеша, тесты в приложении не трогают сервер, чью сессию держит туннель (процессы раздельны, поэтому вместо общего пула — пропуск); выбор аккаунта VK/MAX на профиль. Автоматической ротации аккаунтов на Android нет (ротируются только хеши — перенесено) | 5 |
 | Account Lab | `bg/carrier/AccountLab.kt`, `ui/AccountLabFragment.kt` | ✅ девять слотов VK (Настройки → Аккаунты VK; слоты 2–9 со своим хранилищем WebKit — iOS 17+), выбор аккаунта в меню профиля (запоминается по ссылке); MAX — отдельный экран | 5 |
@@ -261,3 +261,13 @@ D. Невозможно на iOS (⛔): установка/удаление WDTT
    портами этого запуска; config builder уже поставил `socks`-outbound на `SOCKSPort`.
 4. Строки протокола (`CAPTCHA_SOLVE|`…) идут в колбэк `log` Start; ответы — `Carrier.Send`.
 5. Замерить пик памяти расширения в Instruments; бюджет на транспорт — ≤ 15 МБ сверх ядра.
+
+### Раунд по тестам на iPad (0.1.0)
+
+- Смахивание строк: кнопки видны только в открытой полосе, строка не уходит в сторону без действий.
+- Пинг и тест скорости из приложения идут мимо туннеля: `go/rlios/probe_iface.go` привязывает пробный
+  sing-box/Xray к физическому интерфейсу (`App/ProbeNetwork.swift` следит за ним через NWPathMonitor), поэтому
+  активный профиль пингуется, а пинги не завышены прохождением через TUN.
+- Вход VK и MAX внутри приложения убран (WebView-вход и его строки); аккаунты — только профилем аккаунтов.
+- Под кнопкой: подписка, флаг и сервер, таймер и «Память туннеля» со значком процессора; кнопка сжимается
+  только диском (0.92, как `pressAnimator`), кадры рисуются в одном слое (`drawingGroup`).

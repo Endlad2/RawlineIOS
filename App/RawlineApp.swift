@@ -14,6 +14,8 @@ struct RawlineApp: App {
         // Relay import defaults apply while links and subscriptions are parsed in this process.
         RelayDefaults.apply()
         SubscriptionRefresh.register()
+        // Pings and other tests from the app go out on the physical network, not through the tunnel.
+        ProbeNetwork.start()
     }
 
     var body: some Scene {
