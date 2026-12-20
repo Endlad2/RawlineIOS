@@ -218,7 +218,7 @@ jobs:
           grep -E 'warning: .*\.swift' "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -40 || true
           test -d build/Build/Products/Release-iphoneos/Rawline.app
           test -f build/Build/Products/Release-iphoneos/Rawline.app/PlugIns/RawlineTunnel.appex/RawlineTunnel
-          for f in RlCsqtt RlCsqttCompat RlCsqttr RlSlipstream; do
+          for f in RlCsqtt RlCsqttCompat RlCsqttr RlSlipstream AivpnCore; do
             test -f "build/Build/Products/Release-iphoneos/Rawline.app/Frameworks/$f.framework/$f"
           done
       - name: Package unsigned IPA

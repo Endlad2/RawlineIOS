@@ -58,8 +58,9 @@ targets:
         embed: true
       - framework: Frameworks/RawlineCore.xcframework
         embed: false
+      # Dynamic; the extension links this copy in Rawline.app/Frameworks.
       - framework: Frameworks/AivpnCore.xcframework
-        embed: false
+        embed: true
       - sdk: NetworkExtension.framework
       - sdk: libresolv.tbd
       - sdk: Security.framework
