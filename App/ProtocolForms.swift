@@ -54,7 +54,7 @@ enum ProtocolForms {
         let items = text.split(whereSeparator: { $0 == "," || $0 == "\n" })
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if items.isEmpty { return nil }
-        if let array = current as? [Any], array.first is NSNumber, items.allSatisfy({ Int($0) != nil }) {
+        if let array = current as? [Any], JSONKind.isNumber(array.first), items.allSatisfy({ Int($0) != nil }) {
             return items.compactMap { Int($0) }
         }
         return items
@@ -132,19 +132,4 @@ enum ProtocolForms {
         }
         return true
     }
-}
-
-private struct Labeled: ViewModifier {
-    let title: String
-    func body(content: Content) -> some View {
-        // A field's title above it, as Android's preference title over its value.
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.geologica(13)).foregroundStyle(.secondary)
-            content
-        }
-    }
-}
-
-extension View {
-    func labeled(_ title: String) -> some View { modifier(Labeled(title: title)) }
 }

@@ -158,14 +158,26 @@ func ProfileWithCarrier(profileJSON, name, carrierJSON string) (string, error) {
 	if t, ok := carrier["type"].(string); ok && t != "" && t != profile.Type {
 		return "", errors.New("the transport type cannot change in the editor")
 	}
-	delete(carrier, "type")
+	// The editor shows the profile type as "type"; a carrier that has its own keeps it.
+	if own, ok := profile.Carrier["type"]; ok {
+		carrier["type"] = own
+	} else {
+		delete(carrier, "type")
+	}
+	name = strings.TrimSpace(name)
+	// The form's «Имя профиля» is the carrier's own name too (MRTT keeps it in tag), as on Android.
+	for _, key := range []string{"name", "tag"} {
+		if _, ok := carrier[key]; ok && name != "" {
+			carrier[key] = name
+		}
+	}
 	before, _ := json.Marshal(profile.Carrier)
 	after, _ := json.Marshal(carrier)
 	if string(before) != string(after) {
 		profile.Carrier = carrier
 		profile.Link = ""
 	}
-	if name = strings.TrimSpace(name); name != "" {
+	if name != "" {
 		profile.Name = name
 	}
 	b, err := json.Marshal(profile)

@@ -297,66 +297,136 @@ struct EditorTarget: Identifiable {
     let profile: StoredProfile?
 }
 
-/// Edits one profile as its sing-box outbound (or Xray outbound) JSON; also adds one by hand. The
-/// result is checked by the core before it is saved.
+/// RawlineMobile's profile screen (ProfileSettingsActivity): «Имя профиля», then the type's own
+/// settings as preference rows (ProtocolForms, or NativeTransportSettingsActivity's for a native
+/// transport); the tick applies, the menu edits as JSON or deletes, and leaving with unsaved edits asks
+/// first. A profile with no screen of its own (a full config, an unknown type) is edited as JSON.
 struct ProfileEditorView: View {
     @EnvironmentObject private var store: ProfileStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
     let original: StoredProfile?
     @State private var name = ""
     @State private var text = ""
+    @State private var loaded = (name: "", text: "")
+    /// A native transport: its carrier settings are edited, not an outbound.
+    @State private var native = false
     @State private var error: String?
+    @State private var editingJSON = false
+    @State private var askSave = false
+    @State private var askDelete = false
+
+    private var hasForm: Bool {
+        guard let object = ProfileFormFields.object(text) else { return false }
+        return native || ProtocolForms.screen(for: object) != nil
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Название") {
-                    TextField("Мой сервер", text: $name)
+                Section {
+                    PrefTextRow(title: "Имя профиля", value: $name)
                     if original == nil {
-                        Menu("Шаблон: тип сервера") {
+                        Menu {
                             ForEach(ProfileFormFields.templates, id: \.0) { template in
                                 Button(template.0) { text = ProfileFormFields.pretty(template.1) }
                             }
+                        } label: {
+                            PrefLabel(title: "Тип сервера", summary: ProfileFormFields.object(text)?["type"] as? String ?? "Не задано")
                         }
+                        .buttonStyle(.plain)
                     }
+                }.mobileRow()
+                if native {
+                    NativeTransportFields(text: $text)
+                } else {
+                    ProfileFormFields(text: $text)
                 }
-                ProfileFormFields(text: $text)
-                Section {
-                    TextEditor(text: $text)
-                        .font(.system(.footnote, design: .monospaced))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .frame(minHeight: 320)
-                } header: {
-                    Text("Outbound sing-box или Xray, либо полный конфиг sing-box (JSON)")
-                } footer: {
-                    if let error {
-                        Text(error).foregroundStyle(.red)
-                    } else {
-                        Text("Поддерживаются все типы ядра: vless, vmess, trojan, shadowsocks, hysteria2, tuic, wireguard, ssh, dnstt, masterdns, masque и другие. Объект с \"protocol\" — outbound Xray. Объект с \"outbounds\" и \"inbounds\"/\"route\" — полный конфиг: он запускается как есть, без портов и файлов, со своим TUN.")
-                    }
+                if !hasForm {
+                    Section {
+                        JSONTextEditor(text: $text)
+                    } header: {
+                        Text("Outbound sing-box или Xray, либо полный конфиг sing-box (JSON)")
+                    } footer: {
+                        Text("Объект с \"protocol\" — outbound Xray. Объект с \"outbounds\" и \"inbounds\"/\"route\" — полный конфиг: он запускается как есть, со своим TUN.")
+                    }.mobileRow()
+                }
+                if let error {
+                    Section { Text(error).foregroundStyle(.red).font(.geologica(14)) }.mobileRow()
                 }
             }
             .mobileForm()
-            .navigationTitle(original == nil ? "Новый профиль" : "Профиль")
+            .navigationTitle("Конфигурация профиля")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { save() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { leave() } label: { Image(systemName: "xmark") }
+                }
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    Menu {
+                        if hasForm {
+                            Button { editingJSON = true } label: { Label("Редактировать как JSON", systemImage: "curlybraces") }
+                        }
+                        if original != nil {
+                            Button(role: .destructive) { askDelete = true } label: { Label("Удалить", systemImage: "trash") }
+                        }
+                    } label: { Image(systemName: "ellipsis") }
+                    Button { save() } label: { Image(systemName: "checkmark") }
+                        .accessibilityLabel("Применить")
+                }
             }
+            .confirmationDialog("Есть несохраненные изменения. Сохранить?", isPresented: $askSave, titleVisibility: .visible) {
+                Button("Сохранить") { save() }
+                Button("Не сохранять", role: .destructive) { dismiss() }
+                Button("Отмена", role: .cancel) {}
+            }
+            .confirmationDialog("Удалить профиль?", isPresented: $askDelete, titleVisibility: .visible) {
+                Button("Удалить", role: .destructive) {
+                    if let original, let i = store.db.profiles.firstIndex(where: { $0.id == original.id }) {
+                        store.delete(at: IndexSet(integer: i), in: store.db.profiles)
+                    }
+                    dismiss()
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: { Text(name) }
+            .sheet(isPresented: $editingJSON) {
+                ProfileJSONSheet(text: $text).mobileThemed()
+            }
+            .interactiveDismissDisabled(dirty)
             .onAppear(perform: load)
         }
+    }
+
+    private var dirty: Bool { name != loaded.name || text != loaded.text }
+
+    private func leave() {
+        if dirty { askSave = true } else { dismiss() }
     }
 
     private func load() {
         name = original?.name ?? ""
         var err: NSError?
+        if let original, original.native || original.json.contains("\"carrier\"") {
+            let carrier = RliosCarrierEditable(original.json, &err)
+            if err == nil, !carrier.isEmpty {
+                native = true
+                text = ProfileFormFields.pretty(carrier)
+                loaded = (name, text)
+                return
+            }
+            err = nil
+        }
         text = RliosEditableJSON(original?.json ?? "{}", &err)
+        if let err { error = err.localizedDescription }
+        loaded = (name, text)
     }
 
     private func save() {
         var err: NSError?
-        let json = RliosProfileFromEditor(name.trimmingCharacters(in: .whitespaces), text, &err)
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let json = native
+            ? RliosProfileWithCarrier(original?.json ?? "{}", trimmed, text, &err)
+            : RliosProfileFromEditor(trimmed, text, &err)
         if let err {
             error = err.localizedDescription
             return
@@ -367,6 +437,49 @@ struct ProfileEditorView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// «Редактировать как JSON»: the whole document; a valid JSON object replaces the form's.
+struct ProfileJSONSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var text: String
+    @State private var draft = ""
+    @State private var invalid = false
+
+    var body: some View {
+        NavigationStack {
+            JSONTextEditor(text: $draft)
+                .padding(.horizontal, 12)
+                .navigationTitle("Редактировать как JSON")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Применить") {
+                            if ProfileFormFields.object(draft) == nil {
+                                invalid = true
+                            } else {
+                                text = ProfileFormFields.pretty(draft)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+                .alert("Этот JSON не является допустимым профилем данного типа", isPresented: $invalid) { Button("OK") {} }
+        }
+        .onAppear { draft = text }
+    }
+}
+
+struct JSONTextEditor: View {
+    @Binding var text: String
+    var body: some View {
+        TextEditor(text: $text)
+            .font(.system(.footnote, design: .monospaced))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .frame(minHeight: 320)
     }
 }
 

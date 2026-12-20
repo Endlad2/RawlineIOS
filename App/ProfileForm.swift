@@ -16,7 +16,7 @@ struct ProfileFormFields: View {
                 if !fields.isEmpty {
                     Section(section.title.isEmpty ? "Основное" : section.title) {
                         ForEach(fields, id: \.key) { field in row(field, object, screen) }
-                    }
+                    }.mobileRow()
                 }
             }
         }
@@ -32,9 +32,9 @@ struct ProfileFormFields: View {
                 get: { (current as? Bool) ?? (field.fallback == "true") },
                 set: { (on: Bool) in write(path, on ? true : (field.fallback == "true" ? false : nil)) }))
         case .choice:
-            let options = field.options
-            let tri = ProtocolForms.isTriState(options)
-            Picker(field.title, selection: Binding(
+            let tri = ProtocolForms.isTriState(field.options)
+            let options = field.options.contains(where: { $0.1 == "" }) || tri ? field.options : [("Не задано", "")] + field.options
+            PrefChoiceRow(title: field.title, options: options, selection: Binding(
                 get: { () -> String in
                     if tri { return (current as? Bool).map { $0 ? "1" : "2" } ?? "0" }
                     return current.map { "\($0)" } ?? (field.fallback ?? "")
@@ -42,42 +42,32 @@ struct ProfileFormFields: View {
                 set: { (value: String) in
                     if tri { write(path, value == "0" ? nil : value != "2") }
                     else if value.isEmpty { write(path, nil) }
-                    else if current is NSNumber, !(current is Bool), let n = Int(value) { write(path, n) }
+                    else if JSONKind.isNumber(current), let n = Int(value) { write(path, n) }
                     else { write(path, value) }
-                })) {
-                    if !options.contains(where: { $0.1 == "" }) && !tri { Text("—").tag("") }
-                    ForEach(options, id: \.1) { Text($0.0).tag($0.1) }
-                }
+                }))
         case .number:
-            TextField(field.title, text: Binding(
+            PrefTextRow(title: field.title, value: Binding(
                 get: { current.map { "\($0)" } ?? "" },
                 set: { (value: String) in
                     let t = value.trimmingCharacters(in: .whitespaces)
                     write(path, t.isEmpty ? nil : (Int(t).map { $0 as Any } ?? t))
-                }), prompt: Text(field.fallback ?? field.title))
-                .keyboardType(.numbersAndPunctuation)
-                .labeled(field.title)
+                }), numeric: true, placeholder: field.fallback)
         case .list:
-            TextField(field.title, text: Binding(
-                get: { ProtocolForms.listText(current) },
-                set: { (value: String) in write(path, ProtocolForms.list(value, like: current)) }), axis: .vertical)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .labeled(field.title)
+            PrefTextRow(title: field.title, value: Binding(
+                get: { ProtocolForms.listText(current).replacingOccurrences(of: ", ", with: "\n") },
+                set: { (value: String) in write(path, ProtocolForms.list(value, like: current)) }), multiline: true)
         case .secret:
-            SecureField(field.title, text: Binding(
+            PrefTextRow(title: field.title, value: Binding(
                 get: { current.map { "\($0)" } ?? "" },
-                set: { (value: String) in write(path, value.isEmpty ? nil : value) }))
-                .labeled(field.title)
+                set: { (value: String) in write(path, value.isEmpty ? nil : value) }), secret: true)
         case .text:
-            TextField(field.title, text: Binding(
+            PrefTextRow(title: field.title, value: Binding(
                 get: { current.map { "\($0)" } ?? "" },
                 set: { (value: String) in
                     if value.isEmpty { write(path, nil) }
-                    else if current is NSNumber, !(current is Bool), let n = Int(value) { write(path, n) }
+                    else if JSONKind.isNumber(current), let n = Int(value) { write(path, n) }
                     else { write(path, value) }
-                }), prompt: field.fallback.map { Text($0) })
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .labeled(field.title)
+                }), placeholder: field.fallback)
         }
     }
 

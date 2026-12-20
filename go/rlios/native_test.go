@@ -3,6 +3,7 @@ package rlios
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -93,5 +94,31 @@ func TestQwdttLink(t *testing.T) {
 	}
 	if _, err := ParseLink("qwdtt:config?peer=1.2.3.4&pass=x&hashes=a"); err != nil {
 		t.Fatalf("qwdtt:config form: %v", err)
+	}
+}
+
+func TestCarrierEditorRoundTrip(t *testing.T) {
+	p, err := ParseLink("sstp://u:p@vpn.example.com:443#A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Link = "sstp://u:p@vpn.example.com:443#A"
+	raw, _ := json.Marshal(p)
+	editable, err := CarrierEditable(string(raw))
+	if err != nil || !strings.Contains(editable, `"type":"sstp"`) {
+		t.Fatalf("editable %s %v", editable, err)
+	}
+	same, err := ProfileWithCarrier(string(raw), "B", editable)
+	var kept Profile
+	if err != nil || json.Unmarshal([]byte(same), &kept) != nil || kept.Name != "B" || kept.Link == "" {
+		t.Fatalf("unchanged settings keep the link: %s %v", same, err)
+	}
+	changed, _ := ProfileWithCarrier(string(raw), "", strings.Replace(editable, `"vpn.example.com"`, `"vpn2.example.com"`, 1))
+	var edited Profile
+	if json.Unmarshal([]byte(changed), &edited) != nil || edited.Carrier["server"] != "vpn2.example.com" || edited.Link != "" {
+		t.Fatalf("edited %s", changed)
+	}
+	if _, err := ProfileWithCarrier(string(raw), "", `{"type":"mrtt"}`); err == nil {
+		t.Fatal("the type cannot change")
 	}
 }

@@ -112,6 +112,8 @@ final class ProfileStore: ObservableObject {
         }
         if let old, let i = db.profiles.firstIndex(where: { $0.id == old.id }) {
             profile.id = old.id
+            // An edited server stays in its subscription.
+            profile.group = old.group
             db.profiles[i] = profile
         } else {
             db.profiles.append(profile)
