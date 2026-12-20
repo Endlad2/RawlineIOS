@@ -118,10 +118,14 @@ func TestXHTTPGoesThroughXrayBridge(t *testing.T) {
 	}
 }
 
-func TestVLESSRealityStaysOnSingBox(t *testing.T) {
+func TestVLESSRealityEngines(t *testing.T) {
 	p := mustParse(t, "vless://u@h.example:443?type=tcp&security=reality&pbk=K&sni=a.com")
+	if p.Xray == nil || p.Outbound != nil {
+		t.Fatal("REALITY goes to Xray, as RawlineMobile's XhttpAndReality")
+	}
+	p = mustParse(t, "vless://u@h.example:443?type=httpupgrade&security=reality&pbk=K&sni=a.com")
 	if p.Xray != nil || p.Outbound == nil {
-		t.Fatal("plain REALITY must stay on sing-box (lighter)")
+		t.Fatal("REALITY over httpupgrade stays on sing-box")
 	}
 	p = mustParse(t, "vless://u@h.example:443?type=tcp&security=reality&pbk=K&sni=a.com&pqv=MLDSA")
 	if p.Xray == nil || get(p.Xray, "streamSettings", "realitySettings", "mldsa65Verify") != "MLDSA" {

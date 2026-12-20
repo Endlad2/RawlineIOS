@@ -30,20 +30,32 @@ func get(m map[string]any, path ...string) any {
 }
 
 func TestVLESSReality(t *testing.T) {
+	// RawlineMobile's default: REALITY runs on Xray (sing-box's client fails its verification on some servers).
 	p := mustParse(t, "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=PUBKEY&sid=abcd&flow=xtls-rprx-vision#My%20Server")
-	if p.Name != "My Server" || p.Type != "vless" || !p.Supported {
+	if p.Name != "My Server" || p.Type != "vless" || !p.Supported || p.Outbound != nil || p.Xray == nil {
 		t.Fatalf("bad profile %+v", p)
 	}
-	o := p.Outbound
-	if o["server"] != "example.com" || o["server_port"] != 443 || o["flow"] != "xtls-rprx-vision" {
-		t.Fatalf("bad outbound %v", o)
+	x := p.Xray
+	if get(x, "settings", "address") != "example.com" || get(x, "settings", "flow") != "xtls-rprx-vision" {
+		t.Fatalf("bad settings %v", x["settings"])
 	}
-	if get(o, "tls", "server_name") != "www.microsoft.com" || get(o, "tls", "reality", "public_key") != "PUBKEY" ||
-		get(o, "tls", "reality", "short_id") != "abcd" || get(o, "tls", "utls", "fingerprint") != "chrome" {
-		t.Fatalf("bad tls %v", o["tls"])
+	r := get(x, "streamSettings", "realitySettings")
+	if get(x, "streamSettings", "security") != "reality" || get(x, "streamSettings", "realitySettings", "serverName") != "www.microsoft.com" ||
+		get(x, "streamSettings", "realitySettings", "publicKey") != "PUBKEY" || get(x, "streamSettings", "realitySettings", "shortId") != "abcd" ||
+		get(x, "streamSettings", "realitySettings", "fingerprint") != "chrome" {
+		t.Fatalf("bad reality %v", r)
 	}
-	if _, ok := o["transport"]; ok {
-		t.Fatal("tcp must have no transport")
+}
+
+func TestStoredRealityMovesToXray(t *testing.T) {
+	link := "vless://u@h.example:443?type=tcp&security=reality&pbk=K&sni=a.com"
+	old := Profile{Type: "vless", Link: link, Supported: true, Outbound: map[string]any{"type": "vless", "server": "h.example"}}
+	if p := withEngineOfLink(old); p.Xray == nil || p.Outbound != nil {
+		t.Fatal("a stored REALITY profile must move to Xray")
+	}
+	ws := Profile{Type: "vless", Link: "vless://u@h.example:443?type=ws&security=reality&pbk=K&sni=a.com", Outbound: map[string]any{"type": "vless"}}
+	if p := withEngineOfLink(ws); p.Xray != nil {
+		t.Fatal("REALITY over ws stays on sing-box: Xray refuses it")
 	}
 }
 

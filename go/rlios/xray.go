@@ -44,12 +44,37 @@ func vlessNeedsXray(q url.Values) bool {
 	if transport != "" && !xrayNetworks[transport] {
 		return xrayOnly
 	}
-	if transport == "kcp" || transport == "xhttp" || transport == "xdrive" {
+	if transport == "kcp" {
 		return true
+	}
+	// Xray refuses REALITY over ws and httpupgrade, which sing-box carries.
+	realityOnXray := transport == "" || transport == "raw" || transport == "xhttp" || transport == "grpc"
+	if !xrayOnly && security == "reality" && !realityOnXray {
+		return false
 	}
 	rawHTTPOverTLS := (transport == "" || transport == "raw") && q.Get("headerType") == "http" &&
 		(security == "tls" || q.Get("sni") != "")
-	return xrayOnly || rawHTTPOverTLS
+	// RawlineMobile's default (XhttpAndReality): XHTTP and REALITY go to Xray. sing-box's REALITY
+	// client fails the verification on servers Xray connects to ("reality verification failed").
+	return xrayOnly || rawHTTPOverTLS || transport == "xhttp" || transport == "xdrive" || security == "reality"
+}
+
+// withEngineOfLink moves a VLESS profile saved before REALITY went to Xray onto the engine its link
+// asks for now, so stored servers need no re-import.
+func withEngineOfLink(p Profile) Profile {
+	if p.Type != "vless" || p.Xray != nil || p.Config != nil || !strings.HasPrefix(strings.ToLower(p.Link), "vless://") {
+		return p
+	}
+	u, err := url.Parse(p.Link)
+	if err != nil || !vlessNeedsXray(u.Query()) {
+		return p
+	}
+	parsed, err := ParseLink(p.Link)
+	if err != nil || parsed.Xray == nil {
+		return p
+	}
+	p.Xray, p.Outbound, p.Note = parsed.Xray, nil, parsed.Note
+	return p
 }
 
 // xrayVLESSOutbound builds the Xray outbound for a VLESS share link (Xray's own link format).

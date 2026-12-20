@@ -67,8 +67,8 @@ func TestClashSubscription(t *testing.T) {
 	if get(profiles[1].Outbound, "transport", "path") != "/ray" || get(profiles[1].Outbound, "transport", "headers", "Host") != "cdn.example.com" {
 		t.Fatalf("vmess %v", profiles[1].Outbound)
 	}
-	if get(profiles[2].Outbound, "tls", "reality", "public_key") == nil || profiles[2].Outbound["flow"] != "xtls-rprx-vision" {
-		t.Fatalf("vless %v", profiles[2].Outbound)
+	if get(profiles[2].Xray, "streamSettings", "realitySettings", "publicKey") == nil || get(profiles[2].Xray, "settings", "flow") != "xtls-rprx-vision" {
+		t.Fatalf("vless %v", profiles[2].Xray)
 	}
 	if get(profiles[3].Outbound, "transport", "service_name") != "svc" {
 		t.Fatalf("trojan %v", profiles[3].Outbound)

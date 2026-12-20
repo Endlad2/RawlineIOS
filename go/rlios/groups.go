@@ -16,6 +16,7 @@ type proxySet struct {
 
 // add puts profile p in the set under tag. detour, when set, is the tag p dials through.
 func (s *proxySet) add(p Profile, tag, detour string) error {
+	p = withEngineOfLink(p)
 	switch p.Type {
 	case typeFullConfig:
 		return errors.New("a full sing-box config runs alone: it cannot be part of a group or a test")
