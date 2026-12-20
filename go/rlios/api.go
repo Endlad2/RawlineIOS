@@ -3,6 +3,7 @@ package rlios
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // The functions below are the gomobile surface the Swift app calls (RliosParseLinks, ...). They take
@@ -126,3 +127,62 @@ var dataDir string
 
 // SetDataDir names the folder (in the app group container) where transports keep device state.
 func SetDataDir(path string) { dataDir = path }
+
+// CarrierEditable returns a native transport profile's settings for the editor (RawlineMobile's
+// NativeTransportSettingsActivity edits the same document): its carrier config, type included.
+func CarrierEditable(profileJSON string) (string, error) {
+	var profile Profile
+	if err := json.Unmarshal([]byte(profileJSON), &profile); err != nil {
+		return "", errors.New("profile: " + err.Error())
+	}
+	if profile.Carrier == nil {
+		return "", errors.New("not a native transport")
+	}
+	obj := copyMap(profile.Carrier)
+	obj["type"] = profile.Type
+	b, err := json.Marshal(obj)
+	return string(b), err
+}
+
+// ProfileWithCarrier stores edited carrier settings into the profile, named name. An edit makes
+// the share link stale, so a changed profile drops it (sharing then offers the JSON).
+func ProfileWithCarrier(profileJSON, name, carrierJSON string) (string, error) {
+	var profile Profile
+	if err := json.Unmarshal([]byte(profileJSON), &profile); err != nil {
+		return "", errors.New("profile: " + err.Error())
+	}
+	var carrier map[string]any
+	if err := json.Unmarshal([]byte(carrierJSON), &carrier); err != nil {
+		return "", errors.New("JSON: " + err.Error())
+	}
+	if t, ok := carrier["type"].(string); ok && t != "" && t != profile.Type {
+		return "", errors.New("the transport type cannot change in the editor")
+	}
+	delete(carrier, "type")
+	before, _ := json.Marshal(profile.Carrier)
+	after, _ := json.Marshal(carrier)
+	if string(before) != string(after) {
+		profile.Carrier = carrier
+		profile.Link = ""
+	}
+	if name = strings.TrimSpace(name); name != "" {
+		profile.Name = name
+	}
+	b, err := json.Marshal(profile)
+	return string(b), err
+}
+
+// UpgradeProfile returns the profile moved onto the engine its link asks for now (a VLESS REALITY
+// server saved on sing-box goes to Xray, as on RawlineMobile), or "" when nothing changes.
+func UpgradeProfile(profileJSON string) (string, error) {
+	var profile Profile
+	if err := json.Unmarshal([]byte(profileJSON), &profile); err != nil {
+		return "", errors.New("profile: " + err.Error())
+	}
+	upgraded := withEngineOfLink(profile)
+	if upgraded.Xray == nil || profile.Xray != nil {
+		return "", nil
+	}
+	b, err := json.Marshal(upgraded)
+	return string(b), err
+}

@@ -21,6 +21,25 @@ final class ProfileStore: ObservableObject {
     /// Subscriptions being fetched: their refresh arrows turn meanwhile.
     @Published private(set) var updating: Set<UUID> = []
 
+    init() {
+        upgradeEngines()
+    }
+
+    /// Servers saved before VLESS REALITY moved to Xray (as RawlineMobile runs it) move now, from
+    /// their link: sing-box's REALITY failed "reality verification failed" where Xray connects.
+    private func upgradeEngines() {
+        var changed = false
+        for index in db.profiles.indices where db.profiles[index].type == "vless" && db.profiles[index].link != nil {
+            var error: NSError?
+            let upgraded = RliosUpgradeProfile(db.profiles[index].json, &error)
+            if error == nil, !upgraded.isEmpty {
+                db.profiles[index].json = upgraded
+                changed = true
+            }
+        }
+        if changed { try? db.save() }
+    }
+
     var selected: StoredProfile? {
         db.profiles.first { $0.id == db.selected } ?? db.profiles.first { $0.supported }
     }
