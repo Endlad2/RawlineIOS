@@ -45,7 +45,7 @@ struct MobileSettingsView: View {
                     link("server.rack", "Деплой протоколов") { DeployListView().mobileForm() }
                     link("sparkle", "Оформление") { AppearanceView() }
                     link("archivebox", "Резервное копирование") { BackupSettingsView() }
-                    link("doc.text", "Журнал") { LogView() }
+                    link("doc.text", "Логи") { LogView() }
                     link("info.circle", "О программе") { AboutView() }
                 }
                 .padding(.horizontal, 16)
@@ -331,6 +331,7 @@ struct MobileSubscriptionsView: View {
     @State private var openSwipe: UUID?
     @State private var qr: QRLink?
     @State private var dragging: UUID?
+    @State private var settingsOf: Subscription?
 
     var body: some View {
         MobileScreen {
@@ -342,7 +343,8 @@ struct MobileSubscriptionsView: View {
                                      Task { await store.update(sub) }
                                  }] + SubscriptionSwipe.leading(sub, store: store) { qr = $0 },
                                  trailing: SubscriptionSwipe.trailing(sub, store: store)) {
-                            NavigationLink { SubscriptionView(sub: sub).mobileForm() } label: {
+                            // Opened by a tap only: a swipe that ends on the row does not open its settings.
+                            Button { if !SwipeGesture.justSwiped { settingsOf = sub } } label: {
                                 MobileMenuRow(symbol: "list.bullet.rectangle", title: "\(sub.name)", subtitle: subtitle(sub))
                             }
                             .buttonStyle(PressScale())
@@ -365,6 +367,9 @@ struct MobileSubscriptionsView: View {
         }
         .navigationTitle("Подписки")
         .toolbar(.visible, for: .navigationBar)
+        .navigationDestination(isPresented: Binding(get: { settingsOf != nil }, set: { if !$0 { settingsOf = nil } })) {
+            if let sub = settingsOf { SubscriptionView(sub: sub).mobileForm() }
+        }
         .sheet(item: $qr) { ServerQRView(title: $0.title, link: $0.link).mobileThemed() }
         .alert("Ссылка на подписку", isPresented: $adding) {
             TextField("https://…", text: $url).textInputAutocapitalization(.never)

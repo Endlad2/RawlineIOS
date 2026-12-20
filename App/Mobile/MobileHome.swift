@@ -141,6 +141,7 @@ struct MobileHomeView: View {
                 }
                 .padding(.horizontal, 16)
             }
+            .alwaysBounces()
             .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
             if !layout.below.isEmpty {
                 VStack(spacing: 0) { ForEach(layout.below) { homePart($0) } }
@@ -165,12 +166,17 @@ struct MobileHomeView: View {
             .frame(width: heightClass == .compact ? 300 : 360)
             VStack(spacing: 0) {
                 if !layout.scrolls(.groupHeader, wide: true) { groupHeader }
-                ScrollView {
-                    VStack(spacing: 0) {
-                        if layout.scrolls(.groupHeader, wide: true) { groupHeader }
-                        rows
-                        Spacer(minLength: 40)
+                // Fills the column, so a short list still follows the finger and springs back, as the left one.
+                GeometryReader { box in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            if layout.scrolls(.groupHeader, wide: true) { groupHeader }
+                            rows
+                            Spacer(minLength: 40)
+                        }
+                        .frame(minHeight: box.size.height + 1, alignment: .top)
                     }
+                    .alwaysBounces()
                 }
                 .refreshable { if let subscription { await store.update(subscription) } else { await store.updateAll() } }
             }
@@ -198,9 +204,10 @@ struct MobileHomeView: View {
             Text(error).font(.geologica(13)).foregroundStyle(palette.bad).multilineTextAlignment(.center)
                 .padding(.horizontal, 24).padding(.top, 12)
         }
-        ForEach(transports, id: \.self) { state in
-            Text(state.text).font(.geologica(12)).monospacedDigit()
-                .foregroundStyle(state.error.isEmpty ? palette.muted : palette.bad)
+        // The steps go in the caption under the orb; only a transport's failure stays here.
+        ForEach(transports.filter { !$0.error.isEmpty }, id: \.self) { state in
+            Text(state.text).font(.geologica(12)).monospacedDigit().foregroundStyle(palette.bad)
+                .multilineTextAlignment(.center).padding(.horizontal, 24)
         }
     }
 
@@ -357,10 +364,10 @@ struct MobileHomeView: View {
             .disabled(store.selected == nil || store.selected?.supported == false)
             .padding(.top, 10)
             .padding(.bottom, -layout.orbSize * 0.16)
-            Text(connected ? String(localized: "Подключено") : connecting ? vpn.status.title : String(localized: "Нажмите, чтобы подключиться"))
+            Text(caption)
                 .font(.geologica(16)).foregroundStyle(palette.muted)
                 .contentTransition(.opacity)
-                .id(vpn.status)
+                .id(caption)
                 .transition(.opacity)
             if connected, let since = vpn.connectedDate {
                 TimelineView(.periodic(from: since, by: 1)) { context in
@@ -406,6 +413,30 @@ struct MobileHomeView: View {
         .frame(maxWidth: .infinity)
         // The caption, the timer and the memory line fade in and out with the state, as the orb eases.
         .animation(.easeInOut(duration: 0.25), value: vpn.status)
+        .animation(.easeInOut(duration: 0.25), value: caption)
+    }
+
+    /// RawlineMobile's caption under the orb: the native transport's step while it connects (MRTT and CSQTT in
+    /// their original apps' words), then "connected"; "stopping" while it goes down.
+    private var caption: String {
+        if vpn.status == .disconnecting { return String(localized: "Выключение…") }
+        guard connected || connecting else { return String(localized: "Нажмите для подключения") }
+        if let state = transports.first(where: { $0.error.isEmpty }) {
+            let steps = ["mrtt", "csqtt"].contains(state.kind)
+            switch state.stage {
+            case "authorizing": return steps ? String(localized: "Получение TURN-кредов") : String(localized: "Авторизация VK…")
+            case "captcha": return steps ? String(localized: "Решение Smart Captcha") : String(localized: "Подтверждение VK…")
+            case "waiting_vk": return String(localized: "Ожидание VK…")
+            case "connecting": return steps ? String(localized: "Подключение через TURN") : String(localized: "Подключение…")
+            case "handshake": return steps ? String(localized: "Handshake с сервером") : String(localized: "Подключение…")
+            case "workers": return steps ? String(localized: "Активация воркеров") : String(localized: "Подключение…")
+            case "reconnecting": return String(localized: "Переподключение…")
+            case "preparing": return String(localized: "Подключение…")
+            default: break
+            }
+        }
+        if vpn.status == .reasserting { return String(localized: "Переподключение…") }
+        return connected ? String(localized: "Подключено") : String(localized: "Подключение…")
     }
 
     static func elapsed(_ t: TimeInterval) -> String {
@@ -475,16 +506,10 @@ struct MobileHomeView: View {
                     }
                 }
                 if let subscription {
-                    OutlineIconButton(symbol: "arrow.triangle.2.circlepath") { Task { await store.update(subscription) } }
+                    OutlineIconButton(symbol: "rl.refresh", spinning: store.updating.contains(subscription.id)) { Task { await store.update(subscription) } }
                 }
-                if store.testing {
-                    Button { store.stopTests() } label: {
-                        ProgressView().frame(width: 46, height: 46)
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.outline))
-                    }
-                } else {
-                    OutlineIconButton(symbol: "gauge.with.dots.needle.33percent") { store.testAll() }
-                }
+                // Pressing it again starts the ping over, as on Android; it tests the servers shown.
+                OutlineIconButton(symbol: "rl.test") { store.test(profiles) }
                 Menu { groupActions } label: {
                     Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).foregroundStyle(palette.text)
                         .frame(width: 46, height: 46)
@@ -569,7 +594,7 @@ struct MobileHomeView: View {
         if let subscription {
             Button { Task { await store.update(subscription) } } label: { Label("Обновить подписку", systemImage: "arrow.triangle.2.circlepath") }
         }
-        Button { store.testAll() } label: { Label("Тест задержки", systemImage: "gauge.with.dots.needle.33percent") }
+        Button { store.test(profiles) } label: { Label("Тест задержки", systemImage: "gauge.with.dots.needle.33percent") }
         if let subscription {
             Button { go(.subscription(subscription.id)) } label: { Label("Настройки", systemImage: "gearshape") }
         }
@@ -592,7 +617,7 @@ struct MobileHomeView: View {
                 SwipeRow(id: profile.id, open: $openSwipe, leading: (profile.type == "urltest" ? [
                     SwipeAction(symbol: "chart.xyaxis.line", color: Color(red: 105 / 255, green: 93 / 255, blue: 176 / 255)) { go(.autoSelect) },
                 ] : []) + [
-                    SwipeAction(symbol: "gauge.with.dots.needle.33percent", color: Color(red: 36 / 255, green: 171 / 255, blue: 85 / 255)) { testingServer = profile },
+                    SwipeAction(symbol: "rl.test", color: Color(red: 36 / 255, green: 171 / 255, blue: 85 / 255)) { store.test(profile) },
                     SwipeAction(symbol: "globe", color: Color(red: 78 / 255, green: 110 / 255, blue: 171 / 255)) { store.ipTest(profile) },
                     SwipeAction.sharing(symbol: "arrowshape.turn.up.right", color: Color(red: 60 / 255, green: 132 / 255, blue: 190 / 255), choices: { shareChoices(profile) }),
                 ], trailing: [
@@ -603,10 +628,10 @@ struct MobileHomeView: View {
                     },
                 ]) {
                     ServerRow(profile: profile, selected: profile.id == store.selected?.id, latency: store.latency[profile.id],
-                              exitInfo: store.exitInfo[profile.id], pinned: pinned.contains(profile.id.uuidString), testing: store.testing) {
+                              exitInfo: store.exitInfo[profile.id], pinned: pinned.contains(profile.id.uuidString), testing: store.pinging.contains(profile.id)) {
                         editing = EditorTarget(profile: profile)
                     }
-                    .onTapGesture { store.select(profile) }
+                    .onTapGesture { if !SwipeGesture.justSwiped { store.select(profile) } }
                     .contextMenu { profileMenu(profile) }
                 }
                 .reorderable(profile.id, dragging: $draggingRow, compatible: { a, b in
@@ -643,7 +668,7 @@ struct MobileHomeView: View {
     @ViewBuilder private func profileMenu(_ profile: StoredProfile) -> some View {
         Button { editing = EditorTarget(profile: profile) } label: { Label("Изменить", systemImage: "pencil") }.disabled(profile.isGroup)
         Button { store.ipTest(profile) } label: { Label("Узнать IP и страну", systemImage: "globe") }.disabled(!profile.supported)
-        Button { testingServer = profile } label: { Label("Скорость и сервисы", systemImage: "speedometer") }.disabled(!profile.supported)
+        Button { store.test(profile) } label: { Label("Тест задержки", systemImage: "gauge.with.dots.needle.33percent") }.disabled(!profile.supported)
         if ["qwdtt", "wdttplus", "csqtt"].contains(profile.type), !RliosProfileHashes(profile.json).isEmpty {
             Button { checkingHashes = profile } label: { Label("Проверить хеши", systemImage: "checkmark.shield") }
         }
@@ -720,15 +745,14 @@ struct MobileHomeView: View {
         memory = nil
         transports = []
         while vpn.isActive, !Task.isCancelled {
-            if vpn.status == .connected {
-                memory = await vpn.memoryStatus()
-                transports = await vpn.transportStatus()
-            }
+            // The transports' steps from the start, so the caption follows the connection as it comes up.
+            transports = await vpn.transportStatus()
+            if vpn.status == .connected { memory = await vpn.memoryStatus() }
             if captcha == nil, let request = await vpn.pendingCaptcha() { captcha = request }
             if openConnect == nil, let challenge = await vpn.pendingOpenConnectAuth(), challenge.challenge.id != dismissedOpenConnect {
                 openConnect = challenge
             }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: vpn.status == .connected ? 2_000_000_000 : 500_000_000)
         }
     }
 
@@ -788,18 +812,22 @@ struct ServerRow: View {
     private var subtitle: String {
         if let exitInfo, !exitInfo.isEmpty { return exitInfo }
         if !profile.supported, let note = profile.note { return note }
-        return Self.protocolName(profile.type)
+        return ProtocolLabel.of(profile)
     }
 
     @ViewBuilder private var latencyView: some View {
-        if let latency {
-            if latency > 0 {
-                Text("\(latency) ms").font(.geologica(13)).foregroundStyle(Self.color(latency))
-            } else {
-                Text("недоступен").font(.geologica(12)).foregroundStyle(palette.muted)
+        // While pinged the spinner shows even over an old result; the new one fades in (RawlineMobile, 120 ms).
+        if testing {
+            MobileSpinner(size: 20).transition(.opacity)
+        } else if let latency {
+            Group {
+                if latency > 0 {
+                    Text("\(latency) ms").font(.geologica(13)).foregroundStyle(Self.color(latency))
+                } else {
+                    Text("недоступен").font(.geologica(12)).foregroundStyle(palette.muted)
+                }
             }
-        } else if testing {
-            ProgressView().scaleEffect(0.7)
+            .transition(.opacity)
         }
     }
 
@@ -814,13 +842,13 @@ struct ServerRow: View {
     /// RawlineMobile's displayProtocol names.
     static func protocolName(_ type: String) -> String {
         let names = ["vless": "VLESS", "vmess": "VMess", "trojan": "Trojan", "shadowsocks": "Shadowsocks", "ss": "Shadowsocks",
-                     "socks": "Socks", "http": "HTTP", "hysteria": "Hysteria", "hysteria2": "Hysteria2", "tuic": "TUIC",
+                     "socks": "Socks", "http": "HTTP", "hysteria": "Hysteria", "hysteria2": "Hysteria 2", "tuic": "TUIC",
                      "wireguard": "WireGuard", "awg": "AmneziaWG", "anytls": "AnyTLS", "ssh": "SSH", "shadowtls": "ShadowTLS",
-                     "naive": "NaïveProxy", "mieru": "Mieru", "snell": "Snell", "juicity": "Juicity", "trusttunnel": "TrustTunnel",
+                     "naive": "Naive", "mieru": "Mieru", "snell": "Snell", "juicity": "Juicity", "trusttunnel": "TrustTunnel",
                      "openvpn": "OpenVPN", "openconnect": "OpenConnect", "masque": "MASQUE", "warp": "WARP", "qwdtt": "qWDTT",
                      "wdttplus": "WDTT Plus", "mrtt": "MRTT", "csqtt": "CSQTT", "freeturn": "FreeTurn", "olcrtc": "olcRTC",
                      "sstp": "SSTP", "openflux": "OpenFlux", "dnstt": "DNSTT", "masterdns": "MasterDNS", "slipstream": "SlipStream",
-                     "aivpn": "AIVPN", "chain": "Цепочка", "urltest": "Автовыбор", "fullconfig": "Конфиг sing-box"]
+                     "aivpn": "AIVPN", "chain": "Chain Proxy", "urltest": "Auto Selector", "fullconfig": "Конфиг sing-box"]
         return names[type] ?? type.uppercased()
     }
 }
@@ -829,6 +857,13 @@ struct ServerRow: View {
 /// closing by itself after three seconds.
 /// A swipe button: an action, or (share) a set of labelled choices that take the leading buttons' place,
 /// as RawlineMobile's MobileSwipeTile.showShareChoices.
+/// When a row was last swiped sideways: a tap that ends a swipe opens and picks nothing.
+enum SwipeGesture {
+    private static var last = Date.distantPast
+    static func moved() { last = Date() }
+    static var justSwiped: Bool { Date().timeIntervalSince(last) < 0.35 }
+}
+
 struct SwipeAction: Identifiable {
     let id = UUID()
     let symbol: String
@@ -904,6 +939,13 @@ struct SwipeRow<Content: View>: View {
                     .mask(alignment: .trailing) { Rectangle().frame(width: max(0, -x)) }
             }
             content()
+                // While the buttons show, a tap on the row only closes them (RawlineMobile), it does not pick the server.
+                .overlay {
+                    if offset != 0 {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { withAnimation(settle) { close() }; if open == id { open = nil } }
+                    }
+                }
                 .offset(x: x)
                 // Simultaneous, so the list under the row always keeps its vertical scroll.
                 .simultaneousGesture(DragGesture(minimumDistance: 12)
@@ -912,6 +954,7 @@ struct SwipeRow<Content: View>: View {
                             sideways = abs(value.translation.width) > abs(value.translation.height) * 1.3
                         }
                         guard sideways == true else { return }
+                        SwipeGesture.moved()
                         var t = value.translation.width
                         if shownLeading.isEmpty, offset + t > 0 { t = -offset }
                         if trailing.isEmpty, offset + t < 0 { t = -offset }
@@ -958,13 +1001,13 @@ struct SwipeRow<Content: View>: View {
         } label: {
             if let label = action.label {
                 VStack(spacing: 4) {
-                    Image(systemName: action.symbol).font(.system(size: 19))
+                    MobileIcon(action.symbol, size: 19)
                     Text(label).font(.geologica(10)).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .foregroundStyle(palette.text)
                 .frame(width: button, height: 52).glass(26, tint: action.color)
             } else {
-                Image(systemName: action.symbol).font(.system(size: 22)).foregroundStyle(action.color)
+                MobileIcon(action.symbol, size: 22).foregroundStyle(action.color)
                     .frame(width: button, height: 52).glass(26, tint: action.color)
             }
         }
@@ -1149,5 +1192,97 @@ extension View {
         }
         .onDrop(of: [.text], delegate: ReorderDrop(target: id, dragging: dragging, compatible: compatible, move: move,
                                                    saved: ProfileStoreSaver.save))
+    }
+}
+
+extension View {
+    /// A scroll view that springs even when its content is shorter than it (iOS 16.4+ says so outright).
+    @ViewBuilder func alwaysBounces() -> some View {
+        if #available(iOS 16.4, *) { scrollBounceBehavior(.always) } else { self }
+    }
+}
+
+/// The profile list's protocol line, as RawlineMobile's Outbound.displayProtocol: "VLESS / XHTTP / Reality",
+/// "Trojan / TCP / TLS"; protocols without a stream show their name alone ("Hysteria 2", "MRTT (VK)").
+enum ProtocolLabel {
+    static func of(_ profile: StoredProfile) -> String {
+        guard let root = ProfileFormFields.object(profile.json) else { return ServerRow.protocolName(profile.type) }
+        let out = root["outbound"] as? [String: Any] ?? [:]
+        let xray = root["xray"] as? [String: Any]
+        let carrier = root["carrier"] as? [String: Any] ?? [:]
+        let type = profile.type
+        let name = displayType(type, out: out, xray: xray, carrier: carrier)
+        if let xray {
+            let stream = xray["streamSettings"] as? [String: Any] ?? [:]
+            guard ["vless", "vmess", "trojan"].contains(xray["protocol"] as? String ?? type) else { return name }
+            let network = stream["network"] as? String ?? ""
+            let transport = transportName(network == "xdns" ? "XDNS" : network)
+            var parts = [name, transport.isEmpty ? "TCP" : transport]
+            switch stream["security"] as? String {
+            case "reality": parts.append("Reality")
+            case "tls": parts.append("TLS")
+            default: break
+            }
+            return parts.joined(separator: " / ")
+        }
+        guard ["vless", "vmess", "trojan"].contains(out["type"] as? String ?? type) else { return name }
+        let transport = transportName((out["transport"] as? [String: Any])?["type"] as? String ?? "")
+        var parts = [name, transport.isEmpty ? "TCP" : transport]
+        if let tls = out["tls"] as? [String: Any], tls["enabled"] as? Bool == true {
+            if (tls["reality"] as? [String: Any])?["enabled"] as? Bool == true { parts.append("Reality") }
+            else if tls["certificate_sha256"] != nil || tls["certificate_public_key_sha256"] != nil { parts.append("TLS") }
+            else if tls["insecure"] as? Bool == true { parts.append("Insecure TLS") }
+            else { parts.append("TLS") }
+        }
+        return parts.joined(separator: " / ")
+    }
+
+    static func transportName(_ type: String) -> String {
+        switch type {
+        case "", "tcp", "raw": return ""
+        case "ws": return "WebSocket"
+        case "grpc": return "gRPC"
+        case "http", "h2": return "HTTP"
+        case "httpupgrade": return "HTTPUpgrade"
+        case "xhttp", "splithttp": return "XHTTP"
+        case "quic": return "QUIC"
+        case "kcp", "mkcp": return "mKCP"
+        default: return type.uppercased()
+        }
+    }
+
+    /// RawlineMobile's displayType of each outbound class.
+    static func displayType(_ type: String, out: [String: Any], xray: [String: Any]?, carrier: [String: Any]) -> String {
+        func str(_ v: Any?) -> String { (v as? String) ?? "" }
+        switch type {
+        case "vless": return xray != nil ? "VLESS (Xray)" : "VLESS"
+        case "vmess": return "VMess"
+        case "hysteria2": return "Hysteria 2"
+        case "hysteria": return "Hysteria"
+        case "http": return (out["tls"] as? [String: Any])?["enabled"] as? Bool == true ? "HTTPS" : "HTTP"
+        case "socks": return str(out["phobos_key"]).isEmpty ? "Socks" : "Phobos"
+        case "wireguard": return out["amnezia"] != nil || out["jc"] != nil ? "AWG" : "WireGuard"
+        case "awg": return "AWG"
+        case "naive": return "Naive"
+        case "chain": return "Chain Proxy"
+        case "urltest": return "Auto Selector"
+        case "qwdtt":
+            let wdtt = carrier["wdtt_link"] as? Bool ?? false
+            return (wdtt ? "WDTT" : "qWDTT") + (str(carrier["mode"]) == "wg" ? " (WG)" : " (RAW)")
+        case "mrtt":
+            let provider = str(carrier["provider"])
+            return "MRTT (" + (provider == "max" ? "MAX" : provider == "teams" ? "VK Teams" : "VK") + ")"
+        case "freeturn": return "FreeTurn (" + (str(carrier["provider"]) == "direct" ? "Direct" : "VK") + ")"
+        case "csqtt":
+            let version = str(carrier["version"])
+            let turn = str(carrier["turn_transport"]).uppercased()
+            let head = version == "2.1.9" ? "CSQTT 2.1.9" : version == "2.5.3" ? "CSQTTR 2.5.3" : "CSQTT"
+            return turn.isEmpty ? head : head + " (" + turn + ")"
+        case "openfluxkey": return "OpenFlux Key"
+        case "s3bypass": return "S3 Bypass"
+        case "ipsec": return "IKEv2"
+        case "l2tp": return "L2TP/IPsec"
+        default: return ServerRow.protocolName(type)
+        }
     }
 }

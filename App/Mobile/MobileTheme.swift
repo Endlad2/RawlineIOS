@@ -230,12 +230,12 @@ struct GlassIconButton: View {
 struct OutlineIconButton: View {
     @Environment(\.palette) private var palette
     let symbol: String
+    var spinning = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .regular))
+            MobileIcon(symbol, size: 20, spinning: spinning)
                 .foregroundStyle(palette.text)
                 .frame(width: 46, height: 46)
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.outline, lineWidth: 1))
@@ -432,5 +432,93 @@ struct MobileToggleStyle: ToggleStyle {
             .accessibilityAddTraits(.isButton)
             .accessibilityValue(on ? Text("включено") : Text("выключено"))
         }
+    }
+}
+
+/// RawlineMobile's own drawn icons (res/drawable/ic_mobile_*.xml, 24×24, 1.7 stroke) where SF Symbols differ:
+/// "rl.test" is the speedometer of the ping test, "rl.refresh" the subscription's two arrows. Any other name is
+/// an SF Symbol.
+struct MobileIcon: View {
+    let name: String
+    let size: CGFloat
+    var spinning = false
+    @State private var turn = false
+
+    init(_ name: String, size: CGFloat, spinning: Bool = false) {
+        self.name = name
+        self.size = size
+        self.spinning = spinning
+    }
+
+    var body: some View {
+        switch name {
+        case "rl.test":
+            MobileGlyph(kind: .test).stroke(style: StrokeStyle(lineWidth: size * 1.7 / 24, lineCap: .round, lineJoin: .round))
+                .frame(width: size * 1.15, height: size * 1.15)
+        case "rl.refresh":
+            // Turns once every 900 ms while the subscription updates (RawlineMobile's RotateDrawable).
+            MobileGlyph(kind: .refresh).stroke(style: StrokeStyle(lineWidth: size * 1.7 / 24, lineCap: .round, lineJoin: .round))
+                .frame(width: size * 1.15, height: size * 1.15)
+                .rotationEffect(.degrees(turn ? 360 : 0))
+                .animation(spinning ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .easeOut(duration: 0.2), value: turn)
+                .onAppear { turn = spinning }
+                .onChange(of: spinning) { turn = $0 }
+        default:
+            Image(systemName: name).font(.system(size: size))
+        }
+    }
+}
+
+struct MobileGlyph: Shape {
+    enum Kind { case test, refresh }
+    let kind: Kind
+
+    func path(in rect: CGRect) -> Path {
+        let k = min(rect.width, rect.height) / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        var path = Path()
+        switch kind {
+        case .test:
+            // M4,19 C1.3,15.8 1.4,10.9 4.3,7.7 C8.6,3 15.4,3 19.7,7.7 C22.6,10.9 22.7,15.8 20,19 M12,15 L17,9
+            path.move(to: p(4, 19))
+            path.addCurve(to: p(4.3, 7.7), control1: p(1.3, 15.8), control2: p(1.4, 10.9))
+            path.addCurve(to: p(19.7, 7.7), control1: p(8.6, 3), control2: p(15.4, 3))
+            path.addCurve(to: p(20, 19), control1: p(22.6, 10.9), control2: p(22.7, 15.8))
+            path.move(to: p(12, 15)); path.addLine(to: p(17, 9))
+        case .refresh:
+            // M20,7 L20,2 M20,7 L15,7 M4,17 L4,22 M4,17 L9,17 M20,7 C18.5,4 15.5,3 12,3 C7,3 3,7 3,12
+            // M4,17 C5.5,20 8.5,21 12,21 C17,21 21,17 21,12
+            path.move(to: p(20, 7)); path.addLine(to: p(20, 2))
+            path.move(to: p(20, 7)); path.addLine(to: p(15, 7))
+            path.move(to: p(4, 17)); path.addLine(to: p(4, 22))
+            path.move(to: p(4, 17)); path.addLine(to: p(9, 17))
+            path.move(to: p(20, 7))
+            path.addCurve(to: p(12, 3), control1: p(18.5, 4), control2: p(15.5, 3))
+            path.addCurve(to: p(3, 12), control1: p(7, 3), control2: p(3, 7))
+            path.move(to: p(4, 17))
+            path.addCurve(to: p(12, 21), control1: p(5.5, 20), control2: p(8.5, 21))
+            path.addCurve(to: p(21, 12), control1: p(17, 21), control2: p(21, 17))
+        }
+        return path
+    }
+}
+
+/// Android's indeterminate ring (the ProgressBar beside a server while it is pinged): an arc that grows and
+/// shrinks as it turns, in the accent.
+struct MobileSpinner: View {
+    @Environment(\.palette) private var palette
+    var size: CGFloat = 20
+    @State private var turn = false
+    @State private var grow = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: grow ? 0.72 : 0.12)
+            .stroke(palette.accent, style: StrokeStyle(lineWidth: size * 0.1, lineCap: .round))
+            .animation(.easeInOut(duration: 0.66).repeatForever(autoreverses: true), value: grow)
+            .rotationEffect(.degrees(turn ? 360 : 0))
+            .animation(.linear(duration: 1.0).repeatForever(autoreverses: false), value: turn)
+            .frame(width: size, height: size)
+            .onAppear { turn = true; grow = true }
     }
 }

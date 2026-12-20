@@ -35,60 +35,234 @@ struct ProfileRow: View {
 }
 
 struct LogView: View {
-    @State private var lines: [LogTail.Line] = []
-    @State private var loading = true
-    @State private var sharing: ShareTarget?
-
+    @EnvironmentObject private var store: ProfileStore
     @Environment(\.palette) private var palette
+    @State private var lines: [LogTail.Line] = []
+    @State private var loaded = false
+    @State private var sharing: ShareTarget?
+    @State private var saving: LogDocument?
+    @State private var searching = false
+    @State private var clearing = false
+    @State private var choosingDetail = false
+    @State private var atBottom = true
+    @State private var lastSize: UInt64 = .max
+    /// The search, as RawlineMobile's: text or a regex, and only warnings and errors.
+    @State private var query = ""
+    @State private var useRegex = false
+    @State private var problemsOnly = false
+    @AppStorage("logExportRedact") private var redact = true
+    /// "Hide destinations" lasts while the app runs, as on Android.
+    @State private var hideDestinations = LogView.hideDestinationsDefault
+    static var hideDestinationsDefault = false
 
     var body: some View {
-        // Opened from the home screen's menu or settings, inside their navigation (RawlineMobile's LogcatFragment).
-        // Only the log's tail, read off the main thread and drawn line by line on demand: the whole file in one
-        // text view froze the app for seconds and could run it out of memory.
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(lines) { line in
-                        Text(line.text)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(color(line.text))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                            .id(line.id)
+        // RawlineMobile's LogcatFragment: a card with the log's tail in 12 pt monospace, coloured by level,
+        // re-read every second and kept at the bottom unless scrolled up. Only the tail is read (50 KB, off the
+        // main thread) and drawn lazily line by line.
+        MobileScreen {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(shown) { line in
+                            Text(line.text)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(color(line.text))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .id(line.id)
+                        }
+                        Color.clear.frame(height: 1).id("end")
+                            .onAppear { atBottom = true }
+                            .onDisappear { atBottom = false }
+                    }
+                    .padding(12)
+                }
+                .scrollIndicators(.hidden)
+                .overlay {
+                    if loaded, shown.isEmpty {
+                        Text(filtering ? "Ничего не найдено" : "Логов пока нет. Здесь появятся события подключения.")
+                            .font(.geologica(14)).foregroundStyle(palette.muted).multilineTextAlignment(.center).padding(24)
+                    } else if !loaded {
+                        MobileSpinner(size: 24)
                     }
                 }
-                .padding()
-            }
-            .onChange(of: lines.count) { _ in
-                if let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                .glass(MobilePalette.card)
+                .padding(16)
+                .onChange(of: lines.last?.text) { _ in
+                    if atBottom { proxy.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: loaded) { _ in proxy.scrollTo("end", anchor: .bottom) }
             }
         }
-        .overlay {
-            if loading { ProgressView() } else if lines.isEmpty { Text("Журнал пуст").foregroundStyle(palette.muted) }
-        }
-        .background(palette.background.ignoresSafeArea())
-        .navigationTitle("Журнал")
+        .navigationTitle("Логи")
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
-            Button { sharing = Diagnostics.export().map(ShareTarget.init) } label: { Image(systemName: "stethoscope") }
-                .accessibilityLabel("Экспорт диагностики")
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button { searching = true } label: { Image(systemName: "text.magnifyingglass") }
+                    .accessibilityLabel("Поиск")
+                Button { share() } label: { Image(systemName: "paperplane") }
+                    .accessibilityLabel("Поделиться журналом")
+                Button { clearing = true } label: { Image(systemName: "trash") }
+                    .accessibilityLabel("Очистить журнал")
+                Menu {
+                    Button("Обновить") { Task { lastSize = .max; await reload() } }
+                    Button("Сохранить журнал…") { saving = LogDocument(text: exportText()) }
+                    Button("Подробность логов") { choosingDetail = true }
+                    Toggle("Скрывать конфиденциальные данные", isOn: $redact)
+                    Toggle("Скрывать назначения", isOn: Binding(get: { redact && hideDestinations },
+                                                                set: { hideDestinations = $0; LogView.hideDestinationsDefault = $0 }))
+                        .disabled(!redact)
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
         }
+        .tint(palette.accent)
         .sheet(item: $sharing) { ShareSheet(url: $0.url) }
-        .task { await reload() }
+        .sheet(isPresented: $searching) {
+            LogSearchSheet(query: query, regex: useRegex, problems: problemsOnly) { text, regex, problems in
+                query = text; useRegex = regex; problemsOnly = problems
+            }
+            .presentationDetents([.medium])
+            .mobileThemed()
+        }
+        .fileExporter(isPresented: Binding(get: { saving != nil }, set: { if !$0 { saving = nil } }),
+                      document: saving, contentType: .plainText, defaultFilename: LogView.fileName()) { result in
+            if case .failure(let error) = result { store.message = "Не удалось экспортировать журнал: \(error.localizedDescription)" }
+            else { store.message = "Журнал сохранён" }
+        }
+        .confirmationDialog("Очистить журнал", isPresented: $clearing, titleVisibility: .visible) {
+            Button("Очистить", role: .destructive) {
+                try? Data().write(to: AppGroup.tunnelLogFile)
+                Task { lastSize = .max; await reload() }
+            }
+        } message: { Text("Очистить логи текущего и предыдущего подключения?") }
+        .confirmationDialog("Подробность логов", isPresented: $choosingDetail, titleVisibility: .visible) {
+            ForEach(LogView.details, id: \.level) { detail in
+                Button(detail.title + (store.settings.logLevel == detail.level ? " ✓" : "")) {
+                    store.settings.logLevel = detail.level
+                    store.saveSettings()
+                }
+            }
+        } message: { Text("Применяется при следующем подключении.") }
+        .task {
+            // Re-read every second while the screen is open, as RawlineMobile does.
+            while !Task.isCancelled {
+                await reload()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
     }
 
+    static let details: [(level: String, title: String)] = [
+        ("debug", "Подробные: соединения, маршрутизация и DNS"),
+        ("info", "Обычные: основные события"),
+        ("error", "Только ошибки"),
+        ("panic", "Не записывать журнал"),
+    ]
+
+    private var filtering: Bool { !query.isEmpty || problemsOnly }
+
+    private var shown: [LogTail.Line] {
+        guard filtering else { return lines }
+        let regex = useRegex && !query.isEmpty ? try? NSRegularExpression(pattern: query, options: .caseInsensitive) : nil
+        return lines.filter { line in
+            if problemsOnly && !Self.isProblem(line.text) { return false }
+            if query.isEmpty { return true }
+            if let regex {
+                return regex.firstMatch(in: line.text, range: NSRange(line.text.startIndex..., in: line.text)) != nil
+            }
+            return line.text.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    static func isProblem(_ text: String) -> Bool {
+        text.contains("ERROR") || text.contains("[Error]") || text.contains("WARN") || text.contains("[Warning]") || text.contains("FATAL")
+    }
+
+    /// RawlineMobile's colours: info green, warnings amber, errors red; darker by day.
     private func color(_ text: String) -> Color {
-        if text.contains("ERROR") || text.contains("FATAL") || text.contains("error") { return palette.bad }
-        if text.contains("WARN") || text.contains("warn") { return Color.orange }
+        if text.contains("ERROR") || text.contains("[Error]") || text.contains("FATAL") { return .red }
+        if text.contains("WARN") || text.contains("[Warning]") {
+            return palette.light ? Color(red: 0x85 / 255, green: 0x54 / 255, blue: 0) : Color(red: 1, green: 0xA0 / 255, blue: 0)
+        }
+        if text.contains("INFO") || text.contains("[Info]") {
+            return palette.light ? Color(red: 0x28 / 255, green: 0x6A / 255, blue: 0x35 / 255) : Color(red: 0x86 / 255, green: 0xC1 / 255, blue: 0x66 / 255)
+        }
         return palette.text
     }
 
     private func reload() async {
-        loading = true
         let url = AppGroup.tunnelLogFile
-        lines = await Task.detached(priority: .userInitiated) { LogTail.read(url) }.value
-        loading = false
+        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+        if size == lastSize, loaded { return }
+        lastSize = size
+        let read = await Task.detached(priority: .userInitiated) { LogTail.read(url, bytes: 50 * 1024) }.value
+        lines = read
+        loaded = true
+    }
+
+    private func exportText() -> String {
+        let log = (try? String(contentsOf: AppGroup.tunnelLogFile, encoding: .utf8)) ?? ""
+        return redact ? Diagnostics.mask(log, destinations: hideDestinations)
+            : log.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+    }
+
+    private func share() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(LogView.fileName())
+        let text = Diagnostics.report(log: exportText())
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            sharing = ShareTarget(url: url)
+        } catch {
+            store.message = "Не удалось экспортировать журнал: \(error.localizedDescription)"
+        }
+    }
+
+    static func fileName() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return "rawline-log-\(f.string(from: Date())).txt"
+    }
+}
+
+/// RawlineMobile's log search: what to find, as text or a regex, and only warnings and errors.
+struct LogSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var query: String
+    @State var regex: Bool
+    @State var problems: Bool
+    let apply: (String, Bool, Bool) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Что найти", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Toggle("Регулярное выражение", isOn: $regex)
+                Toggle("Только предупреждения и ошибки", isOn: $problems)
+                Button("Сбросить") { apply("", false, false); dismiss() }
+            }
+            .mobileForm()
+            .navigationTitle("Поиск")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("OK") { apply(query.trimmingCharacters(in: .whitespaces), regex, problems); dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct LogDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText] }
+    var text: String
+    init(text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws {
+        text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self)
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 
@@ -111,7 +285,9 @@ enum LogTail {
         if start > 0, !all.isEmpty { all.removeFirst() }
         while let last = all.last, last.isEmpty { all.removeLast() }
         return all.suffix(maxLines).enumerated().map { index, line in
-            Line(id: index, text: line.count > 2000 ? String(line.prefix(2000)) + "…" : String(line))
+            // sing-box colours its levels with terminal escapes; the screen colours lines itself.
+            let plain = line.contains("\u{1B}[") ? line.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression) : String(line)
+            return Line(id: index, text: plain.count > 2000 ? String(plain.prefix(2000)) + "…" : plain)
         }
     }
 }

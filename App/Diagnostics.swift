@@ -7,6 +7,18 @@ import UIKit
 /// when the user sends it on.
 enum Diagnostics {
     static func export() -> URL? {
+        let log = (try? String(contentsOf: AppGroup.tunnelLogFile, encoding: .utf8)) ?? ""
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rawline-ios-diagnostics.txt")
+        do {
+            try report(log: mask(String(log.suffix(400_000)))).write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    /// The header of the report (versions, device, settings without secrets, kinds of servers) and the log given.
+    static func report(log: String) -> String {
         var lines: [String] = []
         let info = Bundle.main.infoDictionary ?? [:]
         lines.append("Rawline iOS \(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))")
@@ -24,27 +36,28 @@ enum Diagnostics {
         if let selected = db.profiles.first(where: { $0.id == db.selected }) {
             lines.append("Selected: \(selected.type), supported \(selected.supported)" + (selected.note.map { ", \($0)" } ?? ""))
         }
+        let pingErrors = URLTestCallback.errors()
+        if !pingErrors.isEmpty {
+            lines.append("")
+            lines.append("--- ping errors ---")
+            lines.append(mask(pingErrors.joined(separator: "\n")))
+        }
         lines.append("")
         lines.append("--- tunnel log ---")
-        let log = (try? String(contentsOf: AppGroup.tunnelLogFile, encoding: .utf8)) ?? ""
-        lines.append(mask(String(log.suffix(400_000))))
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rawline-ios-diagnostics.txt")
-        do {
-            try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-            return url
-        } catch {
-            return nil
-        }
+        lines.append(log)
+        return lines.joined(separator: "\n")
     }
 
     /// Hides IPv4 addresses (but keeps loopback), share links and long base64 or hex keys.
-    static func mask(_ text: String) -> String {
-        var out = text
-        let rules: [(String, String)] = [
+    static func mask(_ text: String, destinations: Bool = false) -> String {
+        var out = text.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+        var rules: [(String, String)] = [
             (#"[a-zA-Z][a-zA-Z0-9+.-]{1,15}://[^\s"']+"#, "[link]"),
             (#"\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b"#, "[ip]"),
             (#"\b[A-Za-z0-9+/_-]{32,}={0,2}"#, "[key]"),
         ]
+        // "Hide destinations": the domains connections went to as well.
+        if destinations { rules.append((#"\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}\b"#, "[host]")) }
         for (pattern, replacement) in rules {
             out = out.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
         }

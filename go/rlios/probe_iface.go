@@ -18,17 +18,16 @@ func currentProbeInterface() string {
 }
 
 // bindProbeToInterface pins a probe RunConfig's sockets to the physical interface: sing-box through
-// route.default_interface (DNS over UDP then, since the system resolver would answer through the
-// tunnel), Xray through sockopt.interface (IP_BOUND_IF; loopback bridges are left alone by Xray).
+// route.default_interface, Xray through sockopt.interface (IP_BOUND_IF; loopback bridges are left
+// alone by Xray). Server names still go to the system resolver: only the lookup may pass the tunnel,
+// the measured connection does not. A fixed UDP resolver (1.1.1.1) instead failed on networks that
+// block or rewrite it, and every server given by name then failed its ping.
 func bindProbeToInterface(run *RunConfig, iface string) {
 	if iface == "" {
 		return
 	}
 	if route, ok := run.Core["route"].(map[string]any); ok {
 		route["default_interface"] = iface
-	}
-	if dns, ok := run.Core["dns"].(map[string]any); ok {
-		dns["servers"] = []any{map[string]any{"type": "udp", "tag": tagDNSDirect, "server": "1.1.1.1"}}
 	}
 	if run.Xray == nil {
 		return

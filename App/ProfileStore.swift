@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import RawlineCore
 import UIKit
 
@@ -14,6 +15,11 @@ final class ProfileStore: ObservableObject {
     /// Exit IP and country per profile ("203.0.113.5 · DE"), or the error.
     @Published private(set) var exitInfo: [UUID: String] = [:]
     private var ipCallbacks: [UUID: IPTestCallback] = [:]
+    private var testRun = 0
+    /// Servers whose ping is under way: each shows its spinner until its own result comes.
+    @Published private(set) var pinging: Set<UUID> = []
+    /// Subscriptions being fetched: their refresh arrows turn meanwhile.
+    @Published private(set) var updating: Set<UUID> = []
 
     var selected: StoredProfile? {
         db.profiles.first { $0.id == db.selected } ?? db.profiles.first { $0.supported }
@@ -134,7 +140,9 @@ final class ProfileStore: ObservableObject {
     /// HWID headers when enabled, Happ's encrypted responses, the provider's metadata, routing and name filters.
     /// Goes through the tunnel when the VPN is on.
     func update(_ sub: Subscription) async {
-        guard let url = URL(string: sub.url) else { return }
+        guard let url = URL(string: sub.url), !updating.contains(sub.id) else { return }
+        updating.insert(sub.id)
+        defer { updating.remove(sub.id) }
         do {
             let (body, headers, finalURL) = try await Self.fetch(url, hwid: settings.subscriptionHWID)
             var error: NSError?
@@ -238,27 +246,44 @@ final class ProfileStore: ObservableObject {
     }
 
     /// Pings every server in the app process (the tunnel's memory stays untouched).
-    func testAll() {
-        guard !testing, !db.profiles.isEmpty else { return }
+    func testAll() { test(db.profiles) }
+
+    /// Pings one server (the swipe's test, as on Android).
+    func test(_ profile: StoredProfile) { test([profile]) }
+
+    /// One test session at a time, as RawlineMobile's TestSessionClient: a new one replaces the running one
+    /// at once, so pressing the test again starts the spinners over instead of being ignored.
+    func test(_ profiles: [StoredProfile]) {
         // A server whose session the running tunnel holds is not tested: the test would take it over
         // (RawlineMobile's CarrierPool shares it instead; the app and the extension are separate processes).
-        let list = db.profiles.filter { !Self.heldByTunnel($0) }
-        latency = [:]
+        let list = profiles.filter { !Self.heldByTunnel($0) }
+        guard !list.isEmpty else { return }
+        if testing { RliosStopURLTests() }
+        testRun += 1
+        let run = testRun
+        for profile in list { latency[profile.id] = nil }
+        pinging = Set(list.map(\.id))
         testing = true
         let callback = URLTestCallback(
             onResult: { [weak self] index, ms in
-                guard let self, list.indices.contains(index) else { return }
-                self.latency[list[index].id] = ms
+                guard let self, self.testRun == run, list.indices.contains(index) else { return }
+                withAnimation(.easeOut(duration: 0.12)) {
+                    self.latency[list[index].id] = ms
+                    self.pinging.remove(list[index].id)
+                }
             },
             onDone: { [weak self] in
-                self?.testing = false
-                self?.testCallback = nil
+                guard let self, self.testRun == run else { return }
+                self.testing = false
+                self.pinging = []
+                self.testCallback = nil
             })
         testCallback = callback
         var error: NSError?
         let json = "[" + list.map(\.json).joined(separator: ",") + "]"
         if !RliosURLTest(json, settings.json, "", 5000, callback, &error) {
             testing = false
+            pinging = []
             testCallback = nil
             message = error?.localizedDescription
         }
@@ -346,6 +371,9 @@ final class ProfileStore: ObservableObject {
 final class URLTestCallback: NSObject, RliosURLTestCallbackProtocol {
     private let result: @MainActor (Int, Int) -> Void
     private let done: @MainActor () -> Void
+    /// The last ping failures (index, reason), kept for the diagnostics report.
+    static var lastErrors: [String] = []
+    private static let lock = NSLock()
 
     init(onResult: @escaping @MainActor (Int, Int) -> Void, onDone: @escaping @MainActor () -> Void) {
         result = onResult
@@ -354,7 +382,18 @@ final class URLTestCallback: NSObject, RliosURLTestCallbackProtocol {
 
     func onResult(_ index: Int32, latencyMs: Int32, err: String?) {
         let i = Int(index), ms = Int(latencyMs)
+        if let err, !err.isEmpty {
+            Self.lock.lock()
+            Self.lastErrors.append("#\(i): \(err)")
+            if Self.lastErrors.count > 100 { Self.lastErrors.removeFirst(Self.lastErrors.count - 100) }
+            Self.lock.unlock()
+        }
         Task { @MainActor in result(i, ms) }
+    }
+
+    static func errors() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return lastErrors
     }
 
     func onDone() {
