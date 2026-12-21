@@ -87,7 +87,7 @@ final class ProfileStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // An accounts profile is imported only in the account lab.
         if trimmed.hasPrefix("{"), trimmed.contains("\"rawline_accounts\"") {
-            message = "Это профиль аккаунтов VK и MAX: импортируйте его в Настройки → Лаборатория аккаунтов"
+            message = "Это профиль аккаунтов «Первый мессенджер Пашки» и «Мессенджер, который ловит даже на парковке»: импортируйте его в Настройки → Лаборатория аккаунтов"
             return
         }
         // happ://, incy:// and ssconnect.app links, encrypted ones included (rlios subscription.go).

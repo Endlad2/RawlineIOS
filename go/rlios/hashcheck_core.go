@@ -105,7 +105,7 @@ func CheckProfileHashes(profileJSON string, cb HashCheckCallback) {
 	hashes := strings.Split(ProfileHashes(profileJSON), ",")
 	for _, h := range hashes {
 		if !csqttHashRe.MatchString(h) {
-			cb.OnDone("некорректный хеш VK")
+			cb.OnDone("некорректный хеш «Первый мессенджер Пашки»")
 			return
 		}
 	}

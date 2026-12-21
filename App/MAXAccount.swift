@@ -47,12 +47,12 @@ final class MAXAccountStore: ObservableObject {
     func settingsValue(slot: Int? = nil) throws -> [String: Any] {
         let chosen: Binding?
         if let slot {
-            guard let b = bindings[slot] else { throw VKError("Аккаунт MAX профиля удалён: выберите другой в меню профиля") }
+            guard let b = bindings[slot] else { throw VKError("Аккаунт «Мессенджер, который ловит даже на парковке» профиля удалён: выберите другой в меню профиля") }
             chosen = b
         } else {
             chosen = binding
         }
-        guard let chosen else { throw VKError("Нет аккаунта MAX: импортируйте профиль аккаунтов (Настройки → Лаборатория аккаунтов)") }
+        guard let chosen else { throw VKError("Нет аккаунта «Мессенджер, который ловит даже на парковке»: импортируйте профиль аккаунтов (Настройки → Лаборатория аккаунтов)") }
         return ["token": chosen.token, "group": chosen.group, "device_id": chosen.device, "user_agent": chosen.userAgent]
     }
 
@@ -93,18 +93,18 @@ struct MAXAccountView: View {
                 }
                 ForEach(account.linkedSlots, id: \.self) { slot in
                     if let binding = account.bindings[slot] {
-                        Text("MAX \(slot): группа \(binding.group)")
+                        Text("«Мессенджер, который ловит даже на парковке» \(slot): группа \(binding.group)")
                             .swipeActions {
                                 Button("Удалить", role: .destructive) { account.unlink(slot: slot) }
                             }
                     }
                 }
             } footer: {
-                Text("До девяти аккаунтов. Добавляются импортом профиля аккаунтов. Профиль MRTT работает на первом аккаунте, если в его меню не выбран другой. Транспорт MAX работает через личный аккаунт неофициальными методами веб-клиента и может привести к его ограничению: используйте второстепенный. Чтобы удалить аккаунт, смахните его влево.")
+                Text("До девяти аккаунтов. Добавляются импортом профиля аккаунтов. Профиль MRTT работает на первом аккаунте, если в его меню не выбран другой. Транспорт «Мессенджер, который ловит даже на парковке» работает через личный аккаунт неофициальными методами веб-клиента и может привести к его ограничению: используйте второстепенный. Чтобы удалить аккаунт, смахните его влево.")
             }
         }
         .mobileForm()
-        .navigationTitle("Аккаунты MAX")
+        .navigationTitle("Аккаунты «Мессенджер, который ловит даже на парковке»")
     }
 }
 

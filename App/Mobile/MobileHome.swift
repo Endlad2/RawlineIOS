@@ -439,9 +439,9 @@ struct MobileHomeView: View {
         if let state = transports.first(where: { $0.error.isEmpty }) {
             let steps = ["mrtt", "csqtt"].contains(state.kind)
             switch state.stage {
-            case "authorizing": return steps ? String(localized: "Получение TURN-кредов") : String(localized: "Авторизация VK…")
-            case "captcha": return steps ? String(localized: "Решение Smart Captcha") : String(localized: "Подтверждение VK…")
-            case "waiting_vk": return String(localized: "Ожидание VK…")
+            case "authorizing": return steps ? String(localized: "Получение TURN-кредов") : String(localized: "Авторизация «Первый мессенджер Пашки»…")
+            case "captcha": return steps ? String(localized: "Решение Smart Captcha") : String(localized: "Подтверждение «Первый мессенджер Пашки»…")
+            case "waiting_vk": return String(localized: "Ожидание «Первый мессенджер Пашки»…")
             case "connecting": return steps ? String(localized: "Подключение через TURN") : String(localized: "Подключение…")
             case "handshake": return steps ? String(localized: "Handshake с сервером") : String(localized: "Подключение…")
             case "workers": return steps ? String(localized: "Активация воркеров") : String(localized: "Подключение…")
@@ -698,20 +698,20 @@ struct MobileHomeView: View {
             let chosen = VKAccountChoice.slot(for: profile)
             Menu {
                 choice("Как в профиле (первый аккаунт или хеши)", chosen == nil) { VKAccountChoice.set(nil, for: profile) }
-                choice("VK Teams — гостевые звонки", chosen == 0) { VKAccountChoice.set(0, for: profile) }
+                choice("«Первый мессенджер Пашки» Teams — гостевые звонки", chosen == 0) { VKAccountChoice.set(0, for: profile) }
                 ForEach(VKAccountStore.linked, id: \.slot) { account in
                     choice("Слот \(account.slot): \(account.title)", chosen == account.slot) { VKAccountChoice.set(account.slot, for: profile) }
                 }
-            } label: { Label("Аккаунт VK", systemImage: "person.crop.circle") }
+            } label: { Label("Аккаунт «Первый мессенджер Пашки»", systemImage: "person.crop.circle") }
         }
         if profile.json.contains("\"account\":\"max\""), !MAXAccountStore.shared.linkedSlots.isEmpty {
             let chosen = MAXAccountChoice.slot(for: profile)
             Menu {
                 choice("Первый аккаунт", chosen == nil) { MAXAccountChoice.set(nil, for: profile) }
                 ForEach(MAXAccountStore.shared.linkedSlots, id: \.self) { slot in
-                    choice("MAX \(slot): группа \(MAXAccountStore.shared.bindings[slot]?.group ?? "")", chosen == slot) { MAXAccountChoice.set(slot, for: profile) }
+                    choice("«Мессенджер, который ловит даже на парковке» \(slot): группа \(MAXAccountStore.shared.bindings[slot]?.group ?? "")", chosen == slot) { MAXAccountChoice.set(slot, for: profile) }
                 }
-            } label: { Label("Аккаунт MAX", systemImage: "person.2.circle") }
+            } label: { Label("Аккаунт «Мессенджер, который ловит даже на парковке»", systemImage: "person.2.circle") }
         }
         Button { togglePin(profile) } label: {
             Label(pinned.contains(profile.id.uuidString) ? "Открепить" : "Закрепить", systemImage: "pin")
@@ -1337,8 +1337,8 @@ enum ProtocolLabel {
             return (wdtt ? "WDTT" : "qWDTT") + (str(carrier["mode"]) == "wg" ? " (WG)" : " (RAW)")
         case "mrtt":
             let provider = str(carrier["provider"])
-            return "MRTT (" + (provider == "max" ? "MAX" : provider == "teams" ? "VK Teams" : "VK") + ")"
-        case "freeturn": return "FreeTurn (" + (str(carrier["provider"]) == "direct" ? "Direct" : "VK") + ")"
+            return "MRTT (" + (provider == "max" ? "«Мессенджер, который ловит даже на парковке»" : provider == "teams" ? "«Первый мессенджер Пашки» Teams" : "«Первый мессенджер Пашки»") + ")"
+        case "freeturn": return "FreeTurn (" + (str(carrier["provider"]) == "direct" ? "Direct" : "«Первый мессенджер Пашки»") + ")"
         case "csqtt":
             let version = str(carrier["version"])
             let turn = str(carrier["turn_transport"]).uppercased()

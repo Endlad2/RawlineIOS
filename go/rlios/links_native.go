@@ -142,7 +142,7 @@ func parseQwdtt(link string) (Profile, error) {
 		cfg["custom_turn_ips"] = ips
 	}
 	if len(hashes) == 0 && hashSource != "auto" {
-		return Profile{}, errors.New("add VK call hashes to the link")
+		return Profile{}, errors.New("add «Первый мессенджер Пашки» call hashes to the link")
 	}
 	name := firstNonEmpty(q.Get("name"), u.Fragment, "qWDTT "+host)
 	return Profile{Name: name, Type: "qwdtt", Carrier: cfg, Native: true}, nil
@@ -297,7 +297,7 @@ func parseFreeturn(link string) (Profile, error) {
 	prof := Profile{Name: str("name", "FreeTurn "+host), Type: "freeturn", Carrier: map[string]any{"core": core, "vk_token": ""}, Native: true}
 	if provider == "vk" {
 		// FreeTurn 5 joins VK calls only from a signed-in account (RawlineMobile's account lab).
-		prof.Note = "VK mode runs on the bound VK account"
+		prof.Note = "«Первый мессенджер Пашки» mode runs on the bound «Первый мессенджер Пашки» account"
 		prof.Account = "vk"
 	}
 	return prof, nil

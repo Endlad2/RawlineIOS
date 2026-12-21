@@ -44,19 +44,19 @@ enum AccountTransfer {
         for entry in file.vk ?? [] {
             let token = entry.token.trimmingCharacters(in: .whitespacesAndNewlines)
             guard (16...4096).contains(token.count), !token.contains(where: \.isWhitespace) else {
-                throw VKError("VK: токен пустой или с пробелами")
+                throw VKError("«Первый мессенджер Пашки»: токен пустой или с пробелами")
             }
-            guard let slot = vkSlot(entry.slot) else { throw VKError("VK: нет свободного слота (их \(VKAccountStore.available.count))") }
+            guard let slot = vkSlot(entry.slot) else { throw VKError("«Первый мессенджер Пашки»: нет свободного слота (их \(VKAccountStore.available.count))") }
             VKAccountStore.slot(slot).importSession(token: token, user: entry.user ?? "", deviceID: entry.device_id,
                                                     expires: entry.expires.map { Date(timeIntervalSince1970: $0) })
-            done.append("VK → слот \(slot)")
+            done.append("«Первый мессенджер Пашки» → слот \(slot)")
         }
         let max = MAXAccountStore.shared
         for entry in file.max ?? [] {
-            guard MAXAccountStore.validToken(entry.token) else { throw VKError("MAX: неверный токен") }
-            guard MAXAccountStore.validGroup(entry.group) else { throw VKError("MAX: группа - число, например -1234567") }
-            guard MAXAccountStore.validDevice(entry.device_id) else { throw VKError("MAX: неверный device_id") }
-            guard let slot = maxSlot(entry.slot) else { throw VKError("MAX: нет свободного слота") }
+            guard MAXAccountStore.validToken(entry.token) else { throw VKError("«Мессенджер, который ловит даже на парковке»: неверный токен") }
+            guard MAXAccountStore.validGroup(entry.group) else { throw VKError("«Мессенджер, который ловит даже на парковке»: группа - число, например -1234567") }
+            guard MAXAccountStore.validDevice(entry.device_id) else { throw VKError("«Мессенджер, который ловит даже на парковке»: неверный device_id") }
+            guard let slot = maxSlot(entry.slot) else { throw VKError("«Мессенджер, который ловит даже на парковке»: нет свободного слота") }
             var agent = entry.user_agent ?? [:]
             for (key, value) in ["deviceType": "WEB", "pushDeviceType": "WEBPUSH", "appVersion": "26.10.3",
                                  "deviceName": "iOS WebView", "osVersion": UIDevice.current.systemVersion,
@@ -64,7 +64,7 @@ enum AccountTransfer {
                 agent[key] = value
             }
             max.save(MAXAccountStore.Binding(token: entry.token, group: entry.group, device: entry.device_id, userAgent: agent), slot: slot)
-            done.append("MAX → слот \(slot)")
+            done.append("«Мессенджер, который ловит даже на парковке» → слот \(slot)")
         }
         guard !done.isEmpty else { throw VKError("В файле нет аккаунтов") }
         return done.joined(separator: ", ")
@@ -108,7 +108,7 @@ struct AccountTransferSection: View {
     var body: some View {
         VStack(spacing: 12) {
             Button { importing = true } label: {
-                MobileMenuRow(symbol: "square.and.arrow.down", title: "Импорт из файла", subtitle: "профиль аккаунтов VK и MAX (JSON)")
+                MobileMenuRow(symbol: "square.and.arrow.down", title: "Импорт из файла", subtitle: "профиль аккаунтов «Первый мессенджер Пашки» и «Мессенджер, который ловит даже на парковке» (JSON)")
             }
             Button { run { try AccountTransfer.importText(UIPasteboard.general.string ?? "") } } label: {
                 MobileMenuRow(symbol: "doc.on.clipboard", title: "Импорт из буфера обмена", subtitle: "тот же JSON, скопированный текстом")

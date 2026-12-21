@@ -226,11 +226,11 @@ struct AccountLabView: View {
             ScrollView {
                 VStack(spacing: 12) {
                     NavigationLink { VKAccountsView().mobileForm() } label: {
-                        MobileMenuRow(symbol: "person.crop.circle", title: "Аккаунты VK",
+                        MobileMenuRow(symbol: "person.crop.circle", title: "Аккаунты «Первый мессенджер Пашки»",
                                       subtitle: VKAccountStore.linked.isEmpty ? String(localized: "нет") : String(localized: "аккаунтов: \(VKAccountStore.linked.count)"))
                     }
                     NavigationLink { MAXAccountView().mobileForm() } label: {
-                        MobileMenuRow(symbol: "person.2.circle", title: "Аккаунты MAX",
+                        MobileMenuRow(symbol: "person.2.circle", title: "Аккаунты «Мессенджер, который ловит даже на парковке»",
                                       subtitle: MAXAccountStore.shared.linkedSlots.isEmpty ? String(localized: "нет") : String(localized: "аккаунтов: \(MAXAccountStore.shared.linkedSlots.count)"))
                     }
                     Text("Профиль аккаунтов").font(.geologica(13, .medium)).foregroundStyle(palette.muted)

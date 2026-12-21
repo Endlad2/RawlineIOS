@@ -29,7 +29,7 @@ enum RelayDefaults {
     private static let captcha = [Option(value: "auto", label: "Автоматически, с окном браузера при неудаче"), Option(value: "wv", label: "Окно браузера"),
                                   Option(value: "rjs", label: "Автоматически")]
     private static let srtp = [Option(value: "auto", label: "Автоматически"), Option(value: "wrap", label: "WRAP-SRTP"), Option(value: "dtls", label: "DTLS-SRTP")]
-    private static let teams = [Option(value: false, label: "Аккаунт VK"), Option(value: true, label: "VK Teams (без аккаунта)")]
+    private static let teams = [Option(value: false, label: "Аккаунт «Первый мессенджер Пашки»"), Option(value: true, label: "«Первый мессенджер Пашки» Teams (без аккаунта)")]
 
     /// The protocols and settings, as on Android (those the iOS transports take).
     static let protocols: [RelayKind] = [
@@ -38,7 +38,7 @@ enum RelayDefaults {
             Field(key: "turn_tcp", title: "Транспорт TURN", options: [Option(value: false, label: "UDP"), Option(value: true, label: "TCP")], builtin: true),
             Field(key: "captcha_mode", title: "Обработка капчи", options: captcha, builtin: "auto"),
             Field(key: "obfs", title: "Обфускация", options: [Option(value: "audio", label: "Аудио"), Option(value: "video", label: "Видео")], builtin: "audio"),
-            Field(key: "go_dns", title: "DNS для VK", options: [
+            Field(key: "go_dns", title: "DNS для «Первый мессенджер Пашки»", options: [
                 Option(value: "yandex", label: "Яндекс"), Option(value: "cloudflare", label: "Cloudflare"), Option(value: "google", label: "Google"),
                 Option(value: "doh-yandex", label: "DoH Яндекс"), Option(value: "doh-cloudflare", label: "DoH Cloudflare"),
                 Option(value: "doh-google", label: "DoH Google"), Option(value: "operator", label: "DNS оператора"),
@@ -48,7 +48,7 @@ enum RelayDefaults {
             Field(key: "prefer_teams", title: "Вход", options: teams, builtin: false, hint: "Для ссылок без хешей звонков"),
             Field(key: "captcha_mode", title: "Обработка капчи", options: captcha, builtin: "auto"),
             Field(key: "tcp_only", title: "Транспорт", options: [Option(value: false, label: "UDP и TCP"), Option(value: true, label: "Только TURN/TLS, TCP и MASQUE HTTP/2")], builtin: false),
-            Field(key: "vkcalls_preflight", title: "Проверка VK Calls", options: [Option(value: true, label: "Перед подключением"), Option(value: false, label: "Не проверять")], builtin: true),
+            Field(key: "vkcalls_preflight", title: "Проверка «Первый мессенджер Пашки» Calls", options: [Option(value: true, label: "Перед подключением"), Option(value: false, label: "Не проверять")], builtin: true),
             Field(key: "fingerprint", title: "Отпечаток TLS", options: [
                 Option(value: "firefox", label: "Firefox"), Option(value: "chrome", label: "Chrome"), Option(value: "safari", label: "Safari"),
                 Option(value: "ios", label: "iOS"), Option(value: "android", label: "Android"), Option(value: "random", label: "Случайный"),
@@ -56,8 +56,8 @@ enum RelayDefaults {
             Field(key: "rt_masque", title: "Резерв WARP MASQUE", options: [Option(value: false, label: "Выключен"), Option(value: true, label: "Включён (принимаю условия Cloudflare)")], builtin: false),
         ]),
         RelayKind(kind: "mrtt", title: "MRTT", fields: [
-            Field(key: "provider", title: "Вход", options: [Option(value: "vk", label: "Аккаунт VK"), Option(value: "max", label: "Аккаунт MAX"),
-                                                         Option(value: "teams", label: "VK Teams (без аккаунта)")], builtin: "vk",
+            Field(key: "provider", title: "Вход", options: [Option(value: "vk", label: "Аккаунт «Первый мессенджер Пашки»"), Option(value: "max", label: "Аккаунт «Мессенджер, который ловит даже на парковке»"),
+                                                         Option(value: "teams", label: "«Первый мессенджер Пашки» Teams (без аккаунта)")], builtin: "vk",
                   hint: "Если ссылка не называет сервис и не несёт привязку"),
             Field(key: "turn_transport", title: "Транспорт TURN", options: [Option(value: "udp", label: "UDP"), Option(value: "tcp", label: "TCP")], builtin: "udp"),
             Field(key: "srtp_mode", title: "Режим SRTP", options: srtp, builtin: "auto"),

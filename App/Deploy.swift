@@ -258,8 +258,8 @@ struct DeployEditorView: View {
             }
         case "olcrtc":
             Section("olcRTC") {
-                Picker("Сервис", selection: field("olcService")) { Text("Jitsi").tag(""); Text("VK Teams").tag("vkteams") }
-                TextField(server["olcService"] == "vkteams" ? "Приглашение VK Teams (необязательно)" : "Комната Jitsi (https://…)",
+                Picker("Сервис", selection: field("olcService")) { Text("Jitsi").tag(""); Text("«Первый мессенджер Пашки» Teams").tag("vkteams") }
+                TextField(server["olcService"] == "vkteams" ? "Приглашение «Первый мессенджер Пашки» Teams (необязательно)" : "Комната Jitsi (https://…)",
                           text: field("olcRoom")).textInputAutocapitalization(.never)
             }
         case "wdttplus":
@@ -550,7 +550,7 @@ struct AdminAccessView: View {
             Section("Новый доступ") {
                 TextField("Имя", text: $label)
                 if !isMRTT {
-                    TextField("Хеши VK через запятую", text: $hashes)
+                    TextField("Хеши «Первый мессенджер Пашки» через запятую", text: $hashes)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 Stepper("Дней: \(days == 0 ? "без срока" : "\(days)")", value: $days, in: 0...3650, step: days < 30 ? 1 : 30)

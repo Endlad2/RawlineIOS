@@ -73,7 +73,7 @@ func freeturnTeams(ctx context.Context, cfg map[string]any) (func(), error) {
 	}
 	address, key, err := qwdtt.ServeAccountTURN(ctx, []byte(`{"provider":"teams"}`))
 	if err != nil {
-		return nil, fmt.Errorf("VK Teams не выдал TURN для FreeTurn: %w", err)
+		return nil, fmt.Errorf("«Первый мессенджер Пашки» Teams не выдал TURN для FreeTurn: %w", err)
 	}
 	return setTurnAccountEnv(address, key), nil
 }

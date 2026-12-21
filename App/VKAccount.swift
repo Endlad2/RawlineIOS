@@ -34,7 +34,7 @@ final class VKAccountStore: ObservableObject {
 
     var title: String {
         guard let session else { return "Слот \(slot)" }
-        return session.user.isEmpty ? "VK, слот \(slot)" : "VK ID \(session.user)"
+        return session.user.isEmpty ? "«Первый мессенджер Пашки», слот \(slot)" : "«Первый мессенджер Пашки» ID \(session.user)"
     }
 
     struct Session: Codable {
@@ -63,12 +63,12 @@ final class VKAccountStore: ObservableObject {
     func freshAccount() throws -> [String: String] {
         guard let current = session else { throw VKError(Self.missing) }
         guard current.expires > Date() else {
-            throw VKError("Токен VK истёк: импортируйте новый профиль аккаунтов (Настройки → Лаборатория аккаунтов)")
+            throw VKError("Токен «Первый мессенджер Пашки» истёк: импортируйте новый профиль аккаунтов (Настройки → Лаборатория аккаунтов)")
         }
         return ["token": current.token, "device_id": current.deviceID]
     }
 
-    static let missing = "Нет аккаунта VK: импортируйте профиль аккаунтов (Настройки → Лаборатория аккаунтов)"
+    static let missing = "Нет аккаунта «Первый мессенджер Пашки»: импортируйте профиль аккаунтов (Настройки → Лаборатория аккаунтов)"
 
     private static func read(_ account: String) -> Session? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account,
@@ -123,7 +123,7 @@ struct VKAccountsView: View {
             }
         }
         .mobileForm()
-        .navigationTitle("Аккаунты VK")
+        .navigationTitle("Аккаунты «Первый мессенджер Пашки»")
         .id(refresh)
     }
 }
@@ -154,7 +154,7 @@ enum VKAccountChoice {
     static func account(for profile: StoredProfile) async throws -> [String: String] {
         if let n = slot(for: profile), n > 0 {
             let store = VKAccountStore.slot(n)
-            guard store.session != nil else { throw VKError("Аккаунт VK профиля удалён: выберите другой в меню профиля") }
+            guard store.session != nil else { throw VKError("Аккаунт «Первый мессенджер Пашки» профиля удалён: выберите другой в меню профиля") }
             return try store.freshAccount()
         }
         guard let first = VKAccountStore.linked.first else { throw VKError(VKAccountStore.missing) }
