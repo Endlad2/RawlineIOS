@@ -296,11 +296,16 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		}
 		rules = append(rules, map[string]any{"domain_suffix": vkCaptchaDomains, "outbound": tagDirect})
 	}
-	if len(settings.DirectDomains) > 0 {
-		rules = append(rules, map[string]any{"domain_suffix": settings.DirectDomains, "outbound": tagDirect})
+	directDomains := directSuffixes(settings.DirectDomains)
+	directCIDRs, err := directIPRanges(settings.DirectCIDRs)
+	if err != nil {
+		return RunConfig{}, err
 	}
-	if len(settings.DirectCIDRs) > 0 {
-		rules = append(rules, map[string]any{"ip_cidr": settings.DirectCIDRs, "outbound": tagDirect})
+	if len(directDomains) > 0 {
+		rules = append(rules, map[string]any{"domain_suffix": directDomains, "outbound": tagDirect})
+	}
+	if len(directCIDRs) > 0 {
+		rules = append(rules, map[string]any{"ip_cidr": directCIDRs, "outbound": tagDirect})
 	}
 	var ruleSets []any
 	ruSuffixes := []string{"ru", "su", "xn--p1ai"}
@@ -332,9 +337,9 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 		rules = append(rules, rule)
 	}
 	final := tagProxy
-	route := settings.ProviderRoute
-	if route == nil {
-		route = settings.RouteProfile
+	route := settings.RouteProfile
+	if settings.ProviderRoute != nil {
+		route = splitCachedHappRoute(settings.ProviderRoute)
 	}
 	if route != nil {
 		have := map[string]bool{"geoip-ru": settings.DirectRU}
@@ -353,12 +358,13 @@ func BuildConfig(profile Profile, settings Settings) (RunConfig, error) {
 	if len(set.carriers) > 0 {
 		dnsRules = append(dnsRules, map[string]any{"domain_suffix": vkCaptchaDomains, "server": tagDNSDirect})
 	}
-	if len(settings.DirectDomains) > 0 {
-		dnsRules = append(dnsRules, map[string]any{"domain_suffix": settings.DirectDomains, "server": tagDNSDirect})
+	if len(directDomains) > 0 {
+		dnsRules = append(dnsRules, map[string]any{"domain_suffix": directDomains, "server": tagDNSDirect})
 	}
 	if settings.DirectRU {
 		dnsRules = append(dnsRules, map[string]any{"domain_suffix": ruSuffixes, "server": tagDNSDirect})
 	}
+	dnsRules = append(dnsRules, routeDNSRules(route)...)
 
 	tun := map[string]any{
 		"type":         "tun",

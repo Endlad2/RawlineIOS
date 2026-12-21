@@ -461,7 +461,6 @@ func (t *Tunnel) Sleep() {
 	if t.instance != nil {
 		t.instance.Pause()
 	}
-	debug.FreeOSMemory()
 }
 
 func (t *Tunnel) Wake() {

@@ -44,6 +44,7 @@ final class VPNController: ObservableObject {
         let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = AppGroup.tunnelBundleIdentifier
         proto.serverAddress = "Rawline"
+        proto.disconnectOnSleep = false
         manager.protocolConfiguration = proto
         manager.localizedDescription = "Rawline"
         manager.isEnabled = true

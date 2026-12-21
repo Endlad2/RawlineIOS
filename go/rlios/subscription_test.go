@@ -114,9 +114,9 @@ func TestProviderRoute(t *testing.T) {
 		`"DirectIp":["geoip:private","10.0.0.0/8","1.1.1.1"],"ProxySites":"domain:youtube.com,keyword:google","BlockSites":["geosite:category-ads-all"]}`
 	value := ProviderRouteValue("", "vless://x\nhapp://routing/onadd/"+base64.StdEncoding.EncodeToString([]byte(happ))+"\n")
 	route, err := ParseProviderRoute(value)
-	if err != nil || route == nil || route.GlobalProxy || route.Name != "RU" || route.Dropped != 1 || len(route.Rules) != 4 ||
+	if err != nil || route == nil || route.GlobalProxy || route.Name != "RU" || route.Dropped != 1 || len(route.Rules) != 5 ||
 		route.Rules[0].Action != "proxy" || !route.Rules[1].IPIsPrivate || route.Rules[2].RuleSet[0] != "geosite-category-ru" ||
-		route.Rules[2].IPCIDR[1] != "1.1.1.1" || route.Rules[3].Action != "block" {
+		len(route.Rules[2].IPCIDR) != 0 || route.Rules[3].IPCIDR[1] != "1.1.1.1" || route.Rules[4].Action != "block" {
 		t.Fatalf("%+v %v", route, err)
 	}
 	if r, _ := ParseProviderRoute("happ://routing/off"); r != nil {
