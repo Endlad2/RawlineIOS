@@ -482,7 +482,9 @@ func parseWhiteDNS(link, scheme string) (Profile, error) {
 					return Profile{}, errors.New("WhiteDNS profile: encryption method must be a number 0..5")
 				}
 				method = n
-			} else if _, isNum := v.(float64); !isNum {
+			} else if f, isNum := v.(float64); isNum && f != float64(int(f)) {
+				return Profile{}, errors.New("WhiteDNS profile: encryption method must be a number 0..5")
+			} else if !isNum {
 				if _, isInt := v.(int); isInt {
 					break
 				}

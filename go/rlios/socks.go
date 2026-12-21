@@ -74,6 +74,13 @@ const socksHalfCloseWait = 2 * time.Minute
 // address go out through dial("udp", target), one socket per target, and replies come back with the
 // target's address in the SOCKS header.
 func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, string, string) (net.Conn, error)) {
+	// Each association holds its relay buffer, socket and goroutines: their number is bounded too.
+	if socksUDPAssocLive.Add(1) > socksUDPAllAssocs {
+		socksUDPAssocLive.Add(-1)
+		_, _ = control.Write([]byte{5, 1, 0, 1, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	defer socksUDPAssocLive.Add(-1)
 	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		_, _ = control.Write([]byte{5, 1, 0, 1, 0, 0, 0, 0, 0, 0})
@@ -222,9 +229,10 @@ const socksUDPTargets = 256
 const (
 	socksUDPDatagram   = 16 << 10
 	socksUDPAllTargets = 192
+	socksUDPAllAssocs  = 128
 )
 
-var socksUDPLive atomic.Int32
+var socksUDPLive, socksUDPAssocLive atomic.Int32
 
 // socksUDPHeader splits a SOCKS5 UDP datagram: target host:port, the header to answer with, the payload.
 // Fragments are not supported (FRAG != 0 is dropped, as the RFC allows).

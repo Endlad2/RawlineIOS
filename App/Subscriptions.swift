@@ -40,7 +40,8 @@ struct SubscriptionView: View {
                 Button("Обновить сейчас") {
                     // The edits on this screen (address, timeout, filters) first: the update uses them.
                     save()
-                    Task { await store.update(sub); reload() }
+                    // An address that is not http(s) is not saved: nothing to update from until it is fixed.
+                    if urlError == nil { Task { await store.update(sub); reload() } }
                 }
             }
             if let info = sub.info {

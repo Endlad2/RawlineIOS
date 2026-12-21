@@ -242,7 +242,7 @@ final class ProfileStore: ObservableObject {
                 db.subscriptions[i].info = info
                 db.subscriptions[i].lastError = nil
                 db.subscriptions[i].route = route.isEmpty ? nil : route
-                if let title = info?.title, !title.isEmpty, db.subscriptions[i].name == URL(string: sub.url)?.host {
+                if let title = info?.title, !title.isEmpty, [URL(string: sub.url)?.host, URL(string: db.subscriptions[i].url)?.host].contains(db.subscriptions[i].name) {
                     db.subscriptions[i].name = title
                 }
             }

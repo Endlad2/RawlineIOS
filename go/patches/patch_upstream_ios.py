@@ -145,7 +145,9 @@ MRTT_MDTT_NEW = """\t// RawlineIOS: the MDTT client runs in process (an extensio
 \t\t_ = stdinR.Close()
 \t\t_ = outW.Close()
 \t}()
-\tkill := func() { _, _ = io.WriteString(stdinW, "STOP\\n"); _ = stdinW.Close() }
+\t// The end of stdin stops the client as STOP does (rlStopContext); closing a pipe never waits for its
+\t// reader, so a stop before Run reads, or after it ended, does not block.
+\tkill := func() { _ = stdinW.Close() }
 \tdone := make(chan struct{})
 \tgo func() {
 \t\tdefer close(done)

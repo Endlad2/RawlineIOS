@@ -1215,6 +1215,15 @@ struct ReorderDrop: DropDelegate {
     var saved: () -> Void = {}
 }
 
+/// The lifted row is drawn outside the window's hierarchy and does not inherit its scheme: it takes the
+/// window's own (the theme's, WindowScheme), so a light theme lifts a light row.
+enum DragPreviewScheme {
+    static var current: ColorScheme {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return window?.traitCollection.userInterfaceStyle == .light ? .light : .dark
+    }
+}
+
 /// Released by the system when its drag session ends, dropped or not: the only end a cancelled drag reports.
 final class DragEndProvider: NSItemProvider {
     var onEnd: (() -> Void)?
@@ -1244,7 +1253,7 @@ extension View {
                 }
             }
             return provider
-        }, preview: { self.environment(\.colorScheme, .dark) })
+        }, preview: { self.environment(\.colorScheme, DragPreviewScheme.current) })
         .opacity(dragging.wrappedValue == id ? 0 : 1)
         .onDrop(of: [.text], delegate: ReorderDrop(target: id, dragging: dragging, compatible: compatible, move: move,
                                                    saved: ProfileStoreSaver.save))

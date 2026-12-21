@@ -56,6 +56,10 @@ final class VPNController: ObservableObject {
 
     /// Builds and checks the config in the app (where memory is not tight), then starts the extension.
     func connect(profile: StoredProfile, settings: VPNSettings) async {
+        // A disconnect, a server switch or another connect while this one waits (token refresh, the core's
+        // build, the preferences) supersedes it: it neither writes the config nor starts the tunnel.
+        switchGeneration += 1
+        let mine = switchGeneration
         Self.tunnelProfileJSON = profile.json
         lastError = nil
         do {
@@ -63,19 +67,13 @@ final class VPNController: ObservableObject {
             if settings.dashboard, let path = Dashboard.install() { settings.dashboardPath = path }
             var settingsJSON = settings.json
             var profileJSON = profile.json
-            if VKAccountChoice.teams(for: profile),
-               var fields = (try? JSONSerialization.jsonObject(with: Data(profileJSON.utf8))) as? [String: Any],
-               VKAccountChoice.teamsTypes.contains(fields["type"] as? String ?? "") {
-                fields["account"] = "teams"
-                profileJSON = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+            if VKAccountChoice.teams(for: profile) {
+                profileJSON = try Self.settingAccount(profileJSON, "teams")
             }
             // A lab account chosen in the profile menu: the transport takes TURN from that account's calls
             // (RawlineMobile's AccountLab.turnAccount; WDTT Plus through the loopback helper).
-            if let n = VKAccountChoice.slot(for: profile), n > 0,
-               var fields = (try? JSONSerialization.jsonObject(with: Data(profileJSON.utf8))) as? [String: Any],
-               VKAccountChoice.teamsTypes.contains(fields["type"] as? String ?? "") {
-                fields["account"] = "vk"
-                profileJSON = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+            if let n = VKAccountChoice.slot(for: profile), n > 0 {
+                profileJSON = try Self.settingAccount(profileJSON, "vk")
             }
             settingsJSON = Self.routedSettings(settingsJSON, profile: profile)
             // A profile on the bound VK account gets a fresh calls token for this launch only.
@@ -93,14 +91,18 @@ final class VPNController: ObservableObject {
             // Building and checking the config is the core's work (tens of milliseconds, more for Xray): off the
             // main thread, so the connect button keeps its frames while it runs.
             let (profileText, settingsText) = (profileJSON, settingsJSON)
-            try await Task.detached(priority: .userInitiated) {
+            guard mine == switchGeneration else { return }
+            let config = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 var error: NSError?
                 let config = RliosBuildConfigJSON(profileText, settingsText, &error)
                 if let error { throw error }
                 if !RliosCheckRunConfig(config, &error), let error { throw error }
-                try config.write(to: AppGroup.activeConfigFile, atomically: true, encoding: .utf8)
+                return config
             }.value
+            guard mine == switchGeneration else { return }
+            try config.write(to: AppGroup.activeConfigFile, atomically: true, encoding: .utf8)
             let manager = try await prepareManager()
+            guard mine == switchGeneration else { return }
             try manager.connection.startVPNTunnel()
         } catch {
             lastError = error.localizedDescription
@@ -187,6 +189,26 @@ final class VPNController: ObservableObject {
     }
 
     private var switchGeneration = 0
+
+    /// The profile with `account` set on it and on each server of its chain or auto-select group whose
+    /// transport takes a VK account (VKAccountChoice.teamsTypes): the choice in the profile menu is the
+    /// group's, as the core binds every member (bindAccount). Unchanged when none does.
+    static func settingAccount(_ profileJSON: String, _ account: String) throws -> String {
+        var changed = false
+        func set(_ any: Any) -> Any {
+            guard var fields = any as? [String: Any] else { return any }
+            if VKAccountChoice.teamsTypes.contains(fields["type"] as? String ?? "") {
+                fields["account"] = account
+                changed = true
+            }
+            if let members = fields["members"] as? [Any] { fields["members"] = members.map(set) }
+            return fields
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: Data(profileJSON.utf8)) else { return profileJSON }
+        let result = set(root)
+        guard changed else { return profileJSON }
+        return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
+    }
 
     /// Whether the profile, or a server of its chain or auto-select group, runs on the bound account `kind`
     /// ("vk", "max"): the core binds each group member's transport (bindAccount) and needs the account too.
