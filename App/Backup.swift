@@ -125,11 +125,21 @@ extension ProfileStore {
             restoreRwl(url)
             return true
         }
-        guard String(decoding: head, as: UTF8.self).contains("rawline-ios-backup"),
-              let data = try? Data(contentsOf: url) else { return false }
+        // JSONEncoder does not guarantee key order; a backup's format may follow a large database.
+        struct BackupHeader: Decodable {
+            let format: String
+            let version: Int?
+        }
         let decoder = JSONDecoder()
+        guard let data = try? Data(contentsOf: url),
+              let header = try? decoder.decode(BackupHeader.self, from: data),
+              header.format == "rawline-ios-backup" else { return false }
+        if let version = header.version, version != 1 {
+            message = String(localized: "Неподдерживаемая версия резервной копии")
+            return true
+        }
         decoder.dateDecodingStrategy = .iso8601
-        guard let backup = try? decoder.decode(IOSBackup.self, from: data), backup.format == "rawline-ios-backup" else {
+        guard let backup = try? decoder.decode(IOSBackup.self, from: data) else {
             message = String(localized: "Резервная копия повреждена")
             return true
         }

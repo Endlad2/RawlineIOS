@@ -17,6 +17,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         defer { state.unlock() }
         return currentTunnel
     }
+    private let powerQueue = DispatchQueue(label: "app.rawline.ios.power", qos: .userInitiated)
     private var pathMonitor: NWPathMonitor?
     /// The last network the core was told of (see startPathMonitor); touched only on the path queue.
     private var lastPathIdentity: String?
@@ -100,12 +101,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func sleep(completionHandler: @escaping () -> Void) {
-        tunnel?.sleep()
-        completionHandler()
+        guard let tunnel else {
+            completionHandler()
+            return
+        }
+        // The Go core serializes lifecycle calls with startup and shutdown. Never make
+        // NetworkExtension wait on that lock indefinitely, but preserve sleep/wake order.
+        let completion = SleepCompletion(completionHandler)
+        let complete: @Sendable () -> Void = { completion.finish() }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1, execute: complete)
+        powerQueue.async {
+            tunnel.sleep()
+            complete()
+        }
     }
 
     override func wake() {
-        tunnel?.wake()
+        guard let tunnel else { return }
+        powerQueue.async { tunnel.wake() }
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
@@ -385,5 +398,21 @@ final class TunnelLog {
             }
             try? handle.write(contentsOf: Data(text.utf8))
         }
+    }
+}
+
+/// The provider's sleep completion may be delivered by the queue or by the deadline.
+private final class SleepCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (() -> Void)?
+
+    init(_ handler: @escaping () -> Void) { self.handler = handler }
+
+    func finish() {
+        lock.lock()
+        let handler = self.handler
+        self.handler = nil
+        lock.unlock()
+        handler?()
     }
 }

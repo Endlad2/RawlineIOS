@@ -140,10 +140,19 @@ final class RouteProfileStore: ObservableObject {
             let route = dict["route"] as? [String: Any] ?? dict
             rules = route["rules"] as? [[String: Any]] ?? []
             final = route["final"] as? String ?? "proxy"
+            guard ["direct", "proxy"].contains(final) else { return nil }
         }
         var profile = RouteProfileModel(name: String(localized: "Импорт"), proxyByDefault: final != "direct")
+        let keys: Set<String> = ["type", "name", "action", "outbound", "domain", "domain_suffix", "domain_keyword",
+                                 "domain_regex", "ip_cidr", "rule_set", "port", "port_range",
+                                 "protocol", "network", "ip_is_private", "invert"]
+        // Do not turn an unsupported predicate (for example source_ip_cidr or
+        // a logical rule) into a broader rule with the same action.
         for raw in rules {
+            guard raw.keys.allSatisfy(keys.contains),
+                  (raw["type"] as? String ?? "default") == "default" else { return nil }
             var rule = RouteRuleModel()
+            rule.name = raw["name"] as? String ?? ""
             func list(_ key: String) -> [String] {
                 if let s = raw[key] as? String { return [s] }
                 return (raw[key] as? [Any])?.map { "\($0)" } ?? []
@@ -156,14 +165,19 @@ final class RouteProfileStore: ObservableObject {
             rule.ruleSet = list("rule_set")
             rule.port = list("port") + list("port_range")
             rule.proto = list("protocol")
-            rule.network = list("network").first ?? ""
+            let networks = Set(list("network"))
+            guard networks.isSubset(of: ["tcp", "udp"]) else { return nil }
+            rule.network = networks.count == 1 ? networks.first ?? "" : ""
             rule.ipIsPrivate = raw["ip_is_private"] as? Bool ?? false
             rule.invert = raw["invert"] as? Bool ?? false
             let action = raw["action"] as? String ?? "route"
             let outbound = (raw["outbound"] as? String ?? "").lowercased()
-            if action == "reject" || outbound == "block" { rule.action = "block" } else if action != "route" { continue }
-            else { rule.action = outbound == "direct" || outbound == "bypass" ? "direct" : "proxy" }
-            if rule.summary != String(localized: "без условий") || rule.ipIsPrivate { profile.rules.append(rule) }
+            if action == "reject" || (action == "route" && outbound == "block") { rule.action = "block" }
+            else if action == "route", ["direct", "bypass", "proxy"].contains(outbound) {
+                rule.action = outbound == "direct" || outbound == "bypass" ? "direct" : "proxy"
+            } else { return nil }
+            guard rule.summary != String(localized: "без условий") else { return nil }
+            profile.rules.append(rule)
         }
         return profile.rules.isEmpty ? nil : profile
     }
@@ -223,7 +237,7 @@ struct RouteProfilesSection: View {
                     routes.upsert(profile)
                     store.message = String(localized: "Профиль «\(profile.name)» добавлен: правил \(profile.rules.count)")
                 } else {
-                    store.message = String(localized: "В буфере нет профиля маршрутизации")
+                    store.message = String(localized: "В буфере нет поддерживаемого профиля маршрутизации")
                 }
             } label: { Label("Импорт из буфера (JSON)", systemImage: "doc.on.clipboard") }
             NavigationLink { RouteTesterView() } label: { Label("Проверка маршрута", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
