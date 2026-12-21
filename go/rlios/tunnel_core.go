@@ -510,7 +510,40 @@ type platform struct{ t *Tunnel }
 
 var _ mobile.PlatformInterface = (*platform)(nil)
 
-func (p *platform) LocalDNSTransport() mobile.LocalDNSTransport { return nil }
+// LocalDNSTransport answers the `local` DNS server (dns-direct: the servers' own names, and direct traffic)
+// with the system resolver, as Xray's dialer does in the same extension. sing-box's own path on iOS talks to
+// mDNSResponder over its socket scoped to the default interface, and inside the Network Extension that came
+// back empty: a SOCKS (or any sing-box) server given by name never resolved, so nothing went through it
+// while Xray profiles with names worked. The provider's own lookups do not enter its tunnel.
+func (p *platform) LocalDNSTransport() mobile.LocalDNSTransport { return systemDNS{} }
+
+type systemDNS struct{}
+
+func (systemDNS) Raw() bool { return false }
+
+func (systemDNS) Exchange(*mobile.ExchangeContext, []byte) error {
+	return errors.New("raw DNS is not used on iOS")
+}
+
+func (systemDNS) Lookup(ctx *mobile.ExchangeContext, network string, domain string) error {
+	lookupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(lookupCtx, network, strings.TrimSuffix(domain, "."))
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			ctx.ErrorCode(3) // NXDOMAIN
+			return nil
+		}
+		return err
+	}
+	var lines []string
+	for _, addr := range addrs {
+		lines = append(lines, addr.Unmap().String())
+	}
+	ctx.Success(strings.Join(lines, "\n"))
+	return nil
+}
 
 // Sockets of a packet tunnel provider never route into its own tunnel, so there is nothing to bind;
 // answering true keeps sing-box from binding sockets to the physical interface itself.
