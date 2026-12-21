@@ -59,7 +59,6 @@ final class VPNController: ObservableObject {
         Self.tunnelProfileJSON = profile.json
         lastError = nil
         do {
-            var error: NSError?
             var settings = settings
             if settings.dashboard, let path = Dashboard.install() { settings.dashboardPath = path }
             var settingsJSON = settings.json
@@ -91,10 +90,16 @@ final class VPNController: ObservableObject {
                 dict["max_account"] = try MAXAccountStore.shared.settingsValue(slot: MAXAccountChoice.slot(for: profile))
                 settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
             }
-            let config = RliosBuildConfigJSON(profileJSON, settingsJSON, &error)
-            if let error { throw error }
-            if !RliosCheckRunConfig(config, &error), let error { throw error }
-            try config.write(to: AppGroup.activeConfigFile, atomically: true, encoding: .utf8)
+            // Building and checking the config is the core's work (tens of milliseconds, more for Xray): off the
+            // main thread, so the connect button keeps its frames while it runs.
+            let (profileText, settingsText) = (profileJSON, settingsJSON)
+            try await Task.detached(priority: .userInitiated) {
+                var error: NSError?
+                let config = RliosBuildConfigJSON(profileText, settingsText, &error)
+                if let error { throw error }
+                if !RliosCheckRunConfig(config, &error), let error { throw error }
+                try config.write(to: AppGroup.activeConfigFile, atomically: true, encoding: .utf8)
+            }.value
             let manager = try await prepareManager()
             try manager.connection.startVPNTunnel()
         } catch {

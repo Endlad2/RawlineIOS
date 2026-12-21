@@ -1215,16 +1215,37 @@ struct ReorderDrop: DropDelegate {
     var saved: () -> Void = {}
 }
 
+/// Released by the system when its drag session ends, dropped or not: the only end a cancelled drag reports.
+final class DragEndProvider: NSItemProvider {
+    var onEnd: (() -> Void)?
+    deinit {
+        let end = onEnd
+        DispatchQueue.main.async { end?() }
+    }
+}
+
 extension View {
     /// A row that can be held and dragged to a new place in its list.
     func reorderable(_ id: UUID, dragging: Binding<UUID?>, compatible: @escaping (UUID, UUID) -> Bool = { _, _ in true },
                      move: @escaping (UUID, UUID) -> Void) -> some View {
-        onDrag {
+        // As RawlineMobile's ItemTouchHelper: the row itself goes with the finger. The system lifts a copy, so
+        // the copy is the row at its own size and the row in the list is left blank while it is held: no
+        // second, shrunken row beside the first.
+        onDrag({
             // A drag that ended outside the list left its order unsaved: it is saved when the next one starts.
             if dragging.wrappedValue != nil { ProfileStoreSaver.save() }
             dragging.wrappedValue = id
-            return NSItemProvider(object: id.uuidString as NSString)
-        }
+            let provider = DragEndProvider(object: id.uuidString as NSString)
+            // Dropped outside any row (no performDrop): the row shows again when the system lets go.
+            provider.onEnd = {
+                if dragging.wrappedValue == id {
+                    dragging.wrappedValue = nil
+                    ProfileStoreSaver.save()
+                }
+            }
+            return provider
+        }, preview: { self.environment(\.colorScheme, .dark) })
+        .opacity(dragging.wrappedValue == id ? 0 : 1)
         .onDrop(of: [.text], delegate: ReorderDrop(target: id, dragging: dragging, compatible: compatible, move: move,
                                                    saved: ProfileStoreSaver.save))
     }

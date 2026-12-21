@@ -64,6 +64,9 @@ final class OrbCanvasView: UIView {
         backgroundColor = .clear
         contentMode = .redraw
         isUserInteractionEnabled = false
+        // Core Graphics runs the frame's drawing commands off the main thread: a busy main thread (the list
+        // redrawing as the state changes) no longer costs the orb frames.
+        layer.drawsAsynchronously = true
         observeApp()
     }
 
