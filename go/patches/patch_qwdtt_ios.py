@@ -276,9 +276,12 @@ func ValidateCSQTTHashes(client string, hashes []string, out io.Writer) error {
 	c.Env = []string{"CSQTT_RLIOS_ARGS=" + strings.Join([]string{"--validate-vk-hashes", "--vk", strings.Join(hashes, ","),
 		"--fingerprint", "firefox", "--client-ids", "8202606,6287487"}, "\n")}
 	c.Stdout, c.Dir = out, os.TempDir()
-	if _, err := c.StdinPipe(); err != nil {
+	// Kept and closed at the end: a dropped writer left the pipe open for the life of the extension.
+	stdin, err := c.StdinPipe()
+	if err != nil {
 		return err
 	}
+	defer stdin.Close()
 	if err := c.Start(); err != nil {
 		return err
 	}

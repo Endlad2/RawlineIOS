@@ -85,8 +85,18 @@ func fullConfigRun(p Profile, settings Settings) (RunConfig, error) {
 	route["auto_detect_interface"] = true
 	if !settings.IPv6 {
 		// IPv6 off: the tunnel takes IPv6 and refuses it, as the app's own config does.
+		// After the config's own hijack-dns, when it has one: DNS to the tunnel's IPv6 address is
+		// still answered.
 		rules, _ := route["rules"].([]any)
-		route["rules"] = append([]any{map[string]any{"ip_version": 6, "action": "reject"}}, rules...)
+		at := 0
+		for i, r := range rules {
+			if m, ok := r.(map[string]any); ok && str(m["action"]) == "hijack-dns" {
+				at = i + 1
+				break
+			}
+		}
+		reject := map[string]any{"ip_version": 6, "action": "reject"}
+		route["rules"] = append(append(append([]any{}, rules[:at]...), reject), rules[at:]...)
 	}
 	if _, ok := route["default_domain_resolver"]; !ok {
 		// Outbound hostnames (the proxy's own server) resolve directly: a server that goes through a

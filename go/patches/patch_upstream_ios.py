@@ -131,10 +131,18 @@ MRTT_MDTT_NEW = """\t// RawlineIOS: the MDTT client runs in process (an extensio
 \t\tdefault:
 \t\t}
 \t})
+\t// Run points the process-wide log at outW; the lines read back go to the writer it had before, never
+\t// through log again (that fed every line back into the pipe it came from), and it gets it back at the end.
+\tmdttLog := log.New(log.Writer(), "", log.Flags())
+\tprevLog := log.Writer()
 \tgo func() {
-\t\tif err := mdttclient.Run([]string{"-json", configPath, "-resolvers", resolversPath}, stdinR, outW); err != nil {
-\t\t\tlog.Printf("[MDTT] %v", err)
+\t\terr := mdttclient.Run([]string{"-json", configPath, "-resolvers", resolversPath}, stdinR, outW)
+\t\tlog.SetOutput(prevLog)
+\t\tif err != nil {
+\t\t\tmdttLog.Printf("[MDTT] %v", err)
 \t\t}
+\t\t// A STOP written after the end fails at once instead of waiting for a reader.
+\t\t_ = stdinR.Close()
 \t\t_ = outW.Close()
 \t}()
 \tkill := func() { _, _ = io.WriteString(stdinW, "STOP\\n"); _ = stdinW.Close() }
@@ -145,7 +153,7 @@ MRTT_MDTT_NEW = """\t// RawlineIOS: the MDTT client runs in process (an extensio
 \t\tscanner := bufio.NewScanner(output)
 \t\tfor scanner.Scan() {
 \t\t\tif line := strings.TrimSpace(scanner.Text()); line != "" {
-\t\t\t\tlog.Printf("[MDTT] %s", strings.ReplaceAll(line, "MasterDnsVPN Client", "MDTT Client"))
+\t\t\t\tmdttLog.Printf("[MDTT] %s", strings.ReplaceAll(line, "MasterDnsVPN Client", "MDTT Client"))
 \t\t\t}
 \t\t}
 \t\t_, _ = io.Copy(io.Discard, output)

@@ -221,6 +221,17 @@ final class ProfileStore: ObservableObject {
             if sub.sortRule == 2 {
                 fresh.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             }
+            // A server the provider still lists keeps its id: pins, the selection and test results stay on it.
+            var oldIDs: [String: UUID] = [:]
+            for p in db.profiles where p.group == sub.id.uuidString {
+                let key = p.link.flatMap { $0.isEmpty ? nil : $0 } ?? p.json
+                if oldIDs[key] == nil { oldIDs[key] = p.id }
+            }
+            var reused = Set<UUID>()
+            for i in fresh.indices {
+                let key = fresh[i].link.flatMap { $0.isEmpty ? nil : $0 } ?? fresh[i].json
+                if let id = oldIDs[key], reused.insert(id).inserted { fresh[i].id = id }
+            }
             let selectedLink = db.profiles.first { $0.id == db.selected && $0.group == sub.id.uuidString }?.link
             db.profiles.removeAll { $0.group == sub.id.uuidString }
             db.profiles.append(contentsOf: fresh)
@@ -406,9 +417,11 @@ final class ProfileStore: ObservableObject {
     /// only, never on a server's row.
     @Published private(set) var currentExit: String?
     private var currentExitTask: Task<Void, Never>?
+    private var currentExitReset: Task<Void, Never>?
 
     func checkCurrentConnection() {
         guard currentExitTask == nil else { return }
+        currentExitReset?.cancel()
         currentExit = String(localized: "Проверка пинга")
         currentExitTask = Task { [weak self] in
             async let ping = Self.tunnelPing()
@@ -418,10 +431,19 @@ final class ProfileStore: ObservableObject {
             let pingText = latency.map { String(localized: "Успешно:\u{00A0}\($0)\u{00A0}мс") } ?? String(localized: "н/д")
             self.currentExit = [pingText, place].filter { !$0.isEmpty }.joined(separator: "\n")
             self.currentExitTask = nil
+            // The result stays 5 s, then the line asks again (RawlineMobile clears its ping after a moment).
+            self.currentExitReset?.cancel()
+            self.currentExitReset = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled, let self, self.currentExitTask == nil else { return }
+                self.currentExit = nil
+            }
         }
     }
 
     func clearCurrentConnection() {
+        currentExitReset?.cancel()
+        currentExitReset = nil
         currentExitTask?.cancel()
         currentExitTask = nil
         currentExit = nil
@@ -433,6 +455,7 @@ final class ProfileStore: ObservableObject {
         guard let url = URL(string: "https://www.google.com/generate_204") else { return nil }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 10
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
         let session = URLSession(configuration: config)
@@ -441,13 +464,14 @@ final class ProfileStore: ObservableObject {
         request.httpMethod = "HEAD"
         let start = DispatchTime.now().uptimeNanoseconds
         guard let (_, response) = try? await session.data(for: request),
-              let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode) else { return nil }
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
         return max(1, Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000))
     }
 
     private nonisolated static func lookupExit() async -> String {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 10
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }

@@ -291,6 +291,14 @@ func parseOvpn(text string) (Profile, error) {
 			out["network"] = network
 		}
 	}
+	// key-direction binds to the control-channel wrap in TLS mode, to the secret in static-key mode
+	// (RawlineMobile OpenVpn.kt): the core reads tls.control_wrap.direction for <tls-auth>.
+	if d, ok := out["key_direction"]; ok && out["mode"] != "static_key" {
+		delete(out, "key_direction")
+		if wrap, ok := tls["control_wrap"].(map[string]any); ok && wrap["type"] == "tls_auth" {
+			wrap["direction"] = d
+		}
+	}
 	if len(tls) > 0 {
 		out["tls"] = tls
 	}

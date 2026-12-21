@@ -9,6 +9,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -115,6 +116,7 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 				_ = t.conn.Close()
 			}
 		}
+		socksUDPLive.Add(-int32(len(targets)))
 		targets = map[string]*udpTarget{}
 		mu.Unlock()
 	}()
@@ -126,6 +128,7 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 		if err != nil || run.Err() != nil || targets[target] != t {
 			if targets[target] == t {
 				delete(targets, target)
+				socksUDPLive.Add(-1)
 			}
 			mu.Unlock()
 			if remote != nil {
@@ -140,11 +143,12 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 		for _, p := range pending {
 			_, _ = remote.Write(p)
 		}
-		in := make([]byte, 65535)
-		out := make([]byte, 0, 65535+len(header))
+		// One buffer: the reply is read behind the room its SOCKS header takes.
+		out := make([]byte, len(header)+socksUDPDatagram)
+		copy(out, header)
 		for {
 			_ = remote.SetReadDeadline(time.Now().Add(socksUDPIdle))
-			m, err := remote.Read(in)
+			m, err := remote.Read(out[len(header):])
 			if err != nil {
 				mu.Lock()
 				idle := time.Since(t.last) >= socksUDPIdle
@@ -154,6 +158,7 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 				}
 				if targets[target] == t {
 					delete(targets, target)
+					socksUDPLive.Add(-1)
 				}
 				mu.Unlock()
 				_ = remote.Close()
@@ -163,11 +168,10 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 			to := client
 			t.last = time.Now()
 			mu.Unlock()
-			out = append(append(out[:0], header...), in[:m]...)
-			_, _ = relay.WriteToUDP(out, to)
+			_, _ = relay.WriteToUDP(out[:len(header)+m], to)
 		}
 	}
-	buf := make([]byte, 65535)
+	buf := make([]byte, 262+socksUDPDatagram)
 	for {
 		n, from, err := relay.ReadFromUDP(buf)
 		if err != nil {
@@ -184,7 +188,10 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 		client = from
 		t := targets[target]
 		if t == nil {
-			if len(targets) >= socksUDPTargets {
+			if len(targets) >= socksUDPTargets || socksUDPLive.Add(1) > socksUDPAllTargets {
+				if len(targets) < socksUDPTargets {
+					socksUDPLive.Add(-1)
+				}
 				mu.Unlock()
 				continue
 			}
@@ -208,6 +215,16 @@ func socksUDP(ctx context.Context, control net.Conn, dial func(context.Context, 
 const socksUDPIdle = 2 * time.Minute
 
 const socksUDPTargets = 256
+
+// The extension lives in 50 MB: every association and every target holds one buffer of socksUDPDatagram,
+// and socksUDPAllTargets bounds the targets of all associations together (sing-box opens one association
+// per UDP flow). 16 KiB covers DNS with EDNS, QUIC and WireGuard; a larger datagram is cut.
+const (
+	socksUDPDatagram   = 16 << 10
+	socksUDPAllTargets = 192
+)
+
+var socksUDPLive atomic.Int32
 
 // socksUDPHeader splits a SOCKS5 UDP datagram: target host:port, the header to answer with, the payload.
 // Fragments are not supported (FRAG != 0 is dropped, as the RFC allows).

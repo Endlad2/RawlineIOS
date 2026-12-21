@@ -64,11 +64,15 @@ final class OrbCanvasView: UIView {
         backgroundColor = .clear
         contentMode = .redraw
         isUserInteractionEnabled = false
+        observeApp()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { link?.invalidate() }
+    deinit {
+        link?.invalidate()
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -77,8 +81,24 @@ final class OrbCanvasView: UIView {
         guard window != nil else { return }
         let link = CADisplayLink(target: Proxy(self), selector: #selector(Proxy.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.isPaused = UIApplication.shared.applicationState == .background
         link.add(to: .main, forMode: .common)
         self.link = link
+    }
+
+    // In the background nothing is shown: no frames (RawlineMobile pauses without window focus).
+    private var observers: [NSObjectProtocol] = []
+
+    private func observeApp() {
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.link?.isPaused = true
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.link?.isPaused = false
+            },
+        ]
     }
 
     /// The link holds its target strongly; the proxy lets the view go.
@@ -178,8 +198,9 @@ final class OrbCanvasView: UIView {
                 let sweep = CGFloat(k + 1) / CGFloat(pieces) * 225 / 360
                 g.setLineCap(k == pieces - 1 ? .round : .butt)
                 g.setStrokeColor(alpha(ink, min(1, sweep / 0.62) * spin))
-                let arc = UIBezierPath(arcCenter: CGPoint(x: cx, y: cy), radius: ring, startAngle: from, endAngle: to, clockwise: true)
-                g.addPath(arc.cgPath)
+                // Straight on the context: no path object per piece and frame. In UIKit's flipped context
+                // CG's clockwise: false is UIBezierPath's clockwise: true.
+                g.addArc(center: CGPoint(x: cx, y: cy), radius: ring, startAngle: from, endAngle: to, clockwise: false)
                 g.strokePath()
             }
         }

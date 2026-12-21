@@ -407,14 +407,20 @@ struct DeployRunView: View {
             // A finished run closed with a swipe hands back what it learnt too (host key, PIN, config),
             // or the next "Сохранить" would write the old server over it.
             .onDisappear { if runner.finished { onClose(runner.server) } }
-            .alert("Новый SSH-сервер", isPresented: Binding(get: { runner.trust != nil }, set: { if !$0 { runner.trust = nil } })) {
+            .alert("Новый SSH-сервер", isPresented: Binding(get: { runner.trust != nil }, set: {
+                // Closed without a button (a tap beside it): the run waits for an answer, it gets "no".
+                if !$0, runner.trust != nil { RliosDeployApproveHost(false); runner.trust = nil }
+            })) {
                 Button("Доверять") { RliosDeployApproveHost(true); runner.trust = nil }
                 Button("Отмена", role: .cancel) { RliosDeployApproveHost(false); runner.trust = nil }
             } message: {
                 Text("Сверьте отпечаток ключа сервера с тем, что показывает ваш хостинг:\n\(runner.trust ?? "")")
             }
             .confirmationDialog(runner.question?.title ?? "", isPresented: Binding(get: { runner.question != nil },
-                                                                                set: { if !$0 { runner.question = nil } }),
+                                                                                set: {
+                // Closed without a button (a tap beside it on iPad): the run waits in ask(), it gets "Отмена".
+                if !$0, runner.question != nil { RliosDeployAnswer(-1); runner.question = nil }
+            }),
                                 titleVisibility: .visible) {
                 ForEach(Array((runner.question?.options ?? []).enumerated()), id: \.offset) { index, option in
                     Button(option) { RliosDeployAnswer(index); runner.question = nil }

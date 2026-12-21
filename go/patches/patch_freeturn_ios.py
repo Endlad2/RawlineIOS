@@ -28,6 +28,15 @@ with tempfile.TemporaryDirectory() as tmp:
                         ("session", "internal/session")):
         for f in (client / "patch" / sub).glob("*.go"):
             shutil.copyfile(f, stage / target / f.name)
+    # In process (iOS) the Teams helper's address outlives the run that set it: the next run on a plain VK
+    # account would still dial a helper that is gone. The stop clears it (Android ends with the process).
+    teams = stage / "teams.go"
+    text = teams.read_text(encoding="utf-8")
+    old = "\t\tsession.RawlineTurnURL, session.RawlineTurnKey = url, key\n\t\treturn func() {}, nil\n"
+    assert text.count(old) == 1, "freeturn teams.go changed"
+    teams.write_text(text.replace(old, "\t\tsession.RawlineTurnURL, session.RawlineTurnKey = url, key\n"
+                                       "\t\treturn func() { session.RawlineTurnURL, session.RawlineTurnKey = \"\", \"\" }, nil\n"),
+                     encoding="utf-8", newline="\n")
     subprocess.run([sys.executable, str(client / "patch" / "session" / "hook.py"),
                     str(stage / "internal" / "session" / "provider.go")], check=True)
     carrierpatch.copy_tree(stage, core / "carriers" / "freeturn", "freeturn",

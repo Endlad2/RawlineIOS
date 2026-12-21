@@ -45,8 +45,17 @@ func TestOpenVPNConfig(t *testing.T) {
 	if len(servers) != 2 || servers[1].(map[string]any)["network"] != "tcp" || servers[0].(map[string]any)["network"] != "udp" {
 		t.Fatalf("servers %v", servers)
 	}
-	if get(p.Outbound, "tls", "control_wrap", "type") != "tls_crypt" || p.Outbound["key_direction"] != "client" {
+	// key-direction in TLS mode belongs to tls-auth only (RawlineMobile OpenVpn.kt); tls-crypt has none.
+	if get(p.Outbound, "tls", "control_wrap", "type") != "tls_crypt" || p.Outbound["key_direction"] != nil {
 		t.Fatalf("tls %v", p.Outbound["tls"])
+	}
+	auth, err := ParseText(strings.Replace(strings.ReplaceAll(ovpnSample, "tls-crypt>", "tls-auth>"), "key-direction 1\n", "", 1) +
+		"key-direction 1\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if get(auth[0].Outbound, "tls", "control_wrap", "direction") != "client" || auth[0].Outbound["key_direction"] != nil {
+		t.Fatalf("tls-auth %v / %v", auth[0].Outbound["tls"], auth[0].Outbound["key_direction"])
 	}
 	if !strings.Contains(p.Note, "username") {
 		t.Fatalf("note %q", p.Note)

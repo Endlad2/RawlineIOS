@@ -374,7 +374,7 @@ struct MobileHomeView: View {
     private var orb: some View {
         VStack(spacing: 6) {
             OrbButton(connected: connected, connecting: connecting,
-                      enabled: store.selected != nil && store.selected?.supported != false, action: toggle)
+                      enabled: connected || connecting || (store.selected != nil && store.selected?.supported != false), action: toggle)
                 .frame(width: layout.orbSize, height: layout.orbSize)
                 .padding(.top, 10)
             .padding(.bottom, -layout.orbSize * 0.26)
@@ -773,7 +773,15 @@ struct MobileHomeView: View {
             // The transports' steps from the start, so the caption follows the connection as it comes up.
             transports = await vpn.transportStatus()
             if vpn.status == .connected { memory = await vpn.memoryStatus() }
-            if captcha == nil, let request = await vpn.pendingCaptcha(), request.id != answeredCaptcha { captcha = request }
+            if captcha == nil {
+                let request = await vpn.pendingCaptcha()
+                if let request, request.id != answeredCaptcha {
+                    captcha = request
+                } else if request == nil {
+                    // The answer reached the tunnel: a new captcha on the same page opens again.
+                    answeredCaptcha = ""
+                }
+            }
             if openConnect == nil, let challenge = await vpn.pendingOpenConnectAuth(), challenge.challenge.id != dismissedOpenConnect {
                 openConnect = challenge
             }

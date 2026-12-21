@@ -74,3 +74,23 @@ func TestProviderRouteBase64Body(t *testing.T) {
 		t.Fatalf("%q", v)
 	}
 }
+
+// SOCKS links as RawlineMobile's Socks.parseFromLink: ?version= over the scheme, uot only on SOCKS5 and only
+// for "true" or a positive number.
+func TestSocksVersionAndUoT(t *testing.T) {
+	for link, want := range map[string][2]any{
+		"socks5://u:p@h.example:1080?uot=1":        {"5", true},
+		"socks5://u:p@h.example:1080?uot=00":       {"5", nil},
+		"socks4://h.example:1080?uot=true":         {"4", nil},
+		"socks5://h.example:1080?version=4a&uot=1": {"4a", nil},
+		"socks4://h.example:1080?version=":         {"5", nil},
+	} {
+		p, err := ParseLink(link)
+		if err != nil {
+			t.Fatal(link, err)
+		}
+		if p.Outbound["version"] != want[0] || p.Outbound["udp_over_tcp"] != want[1] {
+			t.Fatalf("%s: %v", link, p.Outbound)
+		}
+	}
+}

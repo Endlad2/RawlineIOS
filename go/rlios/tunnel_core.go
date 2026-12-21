@@ -526,13 +526,18 @@ func (systemDNS) Exchange(*mobile.ExchangeContext, []byte) error {
 }
 
 func (systemDNS) Lookup(ctx *mobile.ExchangeContext, network string, domain string) error {
+	// The query's own context ends with the core's (a network reset, sleep, stop): the lookup ends with it.
 	lookupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	ctx.OnCancel(cancelFunc(cancel))
 	addrs, err := net.DefaultResolver.LookupNetIP(lookupCtx, network, strings.TrimSuffix(domain, "."))
 	if err != nil {
 		var dnsErr *net.DNSError
 		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
-			ctx.ErrorCode(3) // NXDOMAIN
+			// getaddrinfo says EAI_NONAME both for a name that does not exist and for one without this
+			// family (an IPv4-only name asked for ip6): an empty answer, never NXDOMAIN, which would be
+			// cached against the name for both families.
+			ctx.Success("")
 			return nil
 		}
 		return err
@@ -544,6 +549,10 @@ func (systemDNS) Lookup(ctx *mobile.ExchangeContext, network string, domain stri
 	ctx.Success(strings.Join(lines, "\n"))
 	return nil
 }
+
+type cancelFunc context.CancelFunc
+
+func (f cancelFunc) Invoke() error { f(); return nil }
 
 // Sockets of a packet tunnel provider never route into its own tunnel, so there is nothing to bind;
 // answering true keeps sing-box from binding sockets to the physical interface itself.

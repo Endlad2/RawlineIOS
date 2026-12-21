@@ -473,10 +473,20 @@ func parseWhiteDNS(link, scheme string) (Profile, error) {
 	key := firstNonEmpty(str(srv["encryption_key"]), str(srv["encryptionKey"]))
 	method := 1
 	for _, k := range []string{"encryption_method", "encryptionMethod"} {
-		if v, ok := srv[k]; ok {
+		if v, ok := srv[k]; ok && v != nil {
 			method = int(num(v))
 			if s, ok := v.(string); ok {
-				method, _ = strconv.Atoi(s)
+				// A word or an empty text is no method: refused, not taken as 0 (no encryption).
+				n, err := strconv.Atoi(strings.TrimSpace(s))
+				if err != nil {
+					return Profile{}, errors.New("WhiteDNS profile: encryption method must be a number 0..5")
+				}
+				method = n
+			} else if _, isNum := v.(float64); !isNum {
+				if _, isInt := v.(int); isInt {
+					break
+				}
+				return Profile{}, errors.New("WhiteDNS profile: encryption method must be a number 0..5")
 			}
 			break
 		}

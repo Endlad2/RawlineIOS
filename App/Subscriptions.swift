@@ -37,7 +37,11 @@ struct SubscriptionView: View {
                     LabeledContent("Обновлена") { Text(updated, style: .relative) }
                 }
                 if let error = sub.lastError { Text(error).font(.footnote).foregroundStyle(.red) }
-                Button("Обновить сейчас") { Task { await store.update(sub); reload() } }
+                Button("Обновить сейчас") {
+                    // The edits on this screen (address, timeout, filters) first: the update uses them.
+                    save()
+                    Task { await store.update(sub); reload() }
+                }
             }
             if let info = sub.info {
                 Section("От провайдера") {
@@ -126,8 +130,10 @@ struct SubscriptionView: View {
         _ = RliosFilterProfiles("[]", sub.include ?? "", sub.exclude ?? "", &error)
         filterError = error?.localizedDescription
         if error != nil {
-            sub.include = nil
-            sub.exclude = nil
+            // A broken expression keeps the filters saved before it, not none at all.
+            let saved = store.db.subscriptions.first { $0.id == sub.id }
+            sub.include = saved?.include
+            sub.exclude = saved?.exclude
         }
         store.updateSubscription(sub)
     }

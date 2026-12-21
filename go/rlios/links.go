@@ -774,8 +774,10 @@ func parseSocks(link, scheme string) (Profile, error) {
 		}
 	}
 	out := map[string]any{"type": "socks", "server": server, "server_port": port, "version": version}
-	// uot=true or a positive number: UDP over TCP, the core's udp_over_tcp (Socks.build).
-	if uot := strings.TrimSpace(q.Get("uot")); uot == "true" || (uot != "" && uot != "0" && strings.Trim(uot, "0123456789") == "") {
+	// uot=true or a positive number: UDP over TCP, the core's udp_over_tcp (Socks.build). SOCKS4 carries no
+	// UDP at all, so it stays off there.
+	uot := strings.TrimSpace(q.Get("uot"))
+	if n, err := strconv.Atoi(uot); (uot == "true" || (err == nil && n > 0)) && version == "5" {
 		out["udp_over_tcp"] = true
 	}
 	if u.User != nil {

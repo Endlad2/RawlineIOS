@@ -80,15 +80,13 @@ final class VPNController: ObservableObject {
             }
             settingsJSON = Self.routedSettings(settingsJSON, profile: profile)
             // A profile on the bound VK account gets a fresh calls token for this launch only.
-            if let data = profileJSON.data(using: .utf8),
-               let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "vk",
+            if Self.usesAccount(profileJSON, "vk"),
                var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
                 dict["vk_account"] = try await VKAccountChoice.account(for: profile)
                 settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
             }
             // A profile on the bound MAX account (MRTT) gets its binding.
-            if let data = profileJSON.data(using: .utf8),
-               let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any], fields["account"] as? String == "max",
+            if Self.usesAccount(profileJSON, "max"),
                var dict = (try? JSONSerialization.jsonObject(with: Data(settingsJSON.utf8))) as? [String: Any] {
                 dict["max_account"] = try MAXAccountStore.shared.settingsValue(slot: MAXAccountChoice.slot(for: profile))
                 settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: dict), as: UTF8.self)
@@ -170,14 +168,34 @@ final class VPNController: ObservableObject {
     /// stops, and once it is down it starts on the new one.
     func switchTo(profile: StoredProfile, settings: VPNSettings) async {
         guard isActive else { return }
-        disconnect()
+        // Only the latest switch goes on: a quicker second tap, or the user's own disconnect, supersedes it.
+        switchGeneration += 1
+        let mine = switchGeneration
+        Self.tunnelProfileJSON = nil
+        manager?.connection.stopVPNTunnel()
         for _ in 0..<100 where status != .disconnected && status != .invalid {
             try? await Task.sleep(nanoseconds: 100_000_000)
+            if mine != switchGeneration { return }
         }
+        guard mine == switchGeneration, status == .disconnected || status == .invalid else { return }
         await connect(profile: profile, settings: settings)
     }
 
+    private var switchGeneration = 0
+
+    /// Whether the profile, or a server of its chain or auto-select group, runs on the bound account `kind`
+    /// ("vk", "max"): the core binds each group member's transport (bindAccount) and needs the account too.
+    static func usesAccount(_ profileJSON: String, _ kind: String) -> Bool {
+        func walk(_ any: Any?) -> Bool {
+            guard let fields = any as? [String: Any] else { return false }
+            if fields["account"] as? String == kind { return true }
+            return (fields["members"] as? [Any])?.contains(where: walk) ?? false
+        }
+        return walk(try? JSONSerialization.jsonObject(with: Data(profileJSON.utf8)))
+    }
+
     func disconnect() {
+        switchGeneration += 1
         Self.tunnelProfileJSON = nil
         manager?.connection.stopVPNTunnel()
     }

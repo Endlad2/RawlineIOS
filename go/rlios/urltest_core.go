@@ -85,11 +85,13 @@ func URLTest(profilesJSON, settingsJSON, testURL string, timeoutMs int32, callba
 }
 
 const (
-	// RawlineMobile's defaults: test_concurrent 32, relay_test_timeout_ms 10000, MAX_PARALLEL_PROBES 3
-	// (the transports' starts take turns: programLaunch).
+	// RawlineMobile's defaults: test_concurrent 32, relay_test_timeout_ms 10000. Its MAX_PARALLEL_PROBES 3
+	// runs each transport in a process of its own; here they share one process, its environment
+	// (RAWLINE_TURN_ACCOUNT_*), working directory and the single-instance cores (AIVPN, CSQTT, SlipStream),
+	// so native transports are tested one at a time.
 	testConcurrent     = 32
 	relayTestTimeoutMs = 10000
-	maxParallelProbes  = 3
+	maxParallelProbes  = 1
 )
 
 // urlTestGeneration moves on with every stop: a group that has not started yet when the test is

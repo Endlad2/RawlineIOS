@@ -348,9 +348,31 @@ final class TunnelLog {
         queue.sync { try? Data().write(to: AppGroup.tunnelLogFile) }
     }
 
+    // Lines waiting for the queue: a burst of debug lines faster than the disk is cut instead of piling
+    // up in the extension's 50 MB (ISO8601DateFormatter itself is thread-safe).
+    private let pendingLock = NSLock()
+    private var pending = 0
+    private var dropped = 0
+
     func write(_ line: String) {
-        let text = "\(formatter.string(from: Date())) \(line)\n"
+        pendingLock.lock()
+        if pending >= 1000 {
+            dropped += 1
+            pendingLock.unlock()
+            return
+        }
+        pending += 1
+        let skipped = dropped
+        dropped = 0
+        pendingLock.unlock()
+        var text = "\(formatter.string(from: Date())) \(line)\n"
+        if skipped > 0 { text = "… \(skipped) lines skipped\n" + text }
         queue.async {
+            defer {
+                self.pendingLock.lock()
+                self.pending -= 1
+                self.pendingLock.unlock()
+            }
             let url = AppGroup.tunnelLogFile
             guard let handle = try? FileHandle(forWritingTo: url) else {
                 try? Data(text.utf8).write(to: url)

@@ -258,9 +258,11 @@ struct AppearanceView: View {
 
     private var theme: Binding<Int> {
         Binding(get: {
-            Self.themes.firstIndex { $0.style.rawValue == style && $0.night.rawValue == night }
-                ?? Self.themes.firstIndex { $0.style.rawValue == style } ?? 0
+            // Following the system (the stored default) matches no theme of the list: none is ticked, so
+            // each one, Rawline OLED too, can be picked.
+            Self.themes.firstIndex { $0.style.rawValue == style && $0.night.rawValue == night } ?? -1
         }, set: { index in
+            guard Self.themes.indices.contains(index) else { return }
             style = Self.themes[index].style.rawValue
             night = Self.themes[index].night.rawValue
         })
